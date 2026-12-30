@@ -2497,20 +2497,18 @@ local function buildIsland()
 	table.insert(corners, bodyCorner)
 	local press = create("UIScale", { Parent = body, Scale = 1 })
 
-	-- small second pill: a notice beside the small island, the unload button beside the open one
+	-- small second pill, always beside the island: the unload button, or a notice
 	local subLayer = newLayer(layer, 0)
 	setBase(sub, "BackgroundTransparency", 0)
-	icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = subLayer })
+	local bolt = icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = newLayer(subLayer, 1) })
 	local subText = write(sub, "", 13, FONT, YELLOW, 35, 0, 200, HEIGHT - 1, { Layer = subLayer })
 	local RED = Color3.fromRGB(255, 96, 96)
-	local powerLayer = newLayer(layer, 0)
+	local powerLayer = newLayer(layer, 1)
 	local power = create("TextButton", {
-		Parent = sub, Layer = powerLayer, BackgroundTransparency = 1, AutoButtonColor = false, Text = "",
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = at(HEIGHT, HEIGHT), Visible = false, ZIndex = 2,
+		Parent = sub, Layer = powerLayer, BackgroundTransparency = 1, AutoButtonColor = false, Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 2,
 	})
-	icon(power, "power-bold", 17, RED, 0, 0, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
-	feel(power, function() end, function() end, 0.84)
-	tap(power, function() unload() end)
+	icon(power, "power-bold", 17, RED, 19, 18.5, { AnchorPoint = Vector2.new(0.5, 0.5) })
+	local asking = false -- beside the small island it takes a second tap, since that spot is easy to brush
 
 	-- the cover, blurred, lights the player from behind
 	local glowLayer = newLayer(layer, 0)
@@ -2646,26 +2644,25 @@ local function buildIsland()
 
 	local function arrange(response, damping)
 		local size = SIZES[mode]
-		local text = not isBig() and noticeText or nil
+		if isBig() then asking = false end
+		local text = not isBig() and (noticeText or asking and "Unload?") or nil
 		local subWidth = HEIGHT
 		if text then
 			subText.Text = text
 			subWidth = math.min(math.ceil(measure(text, 13, BOLD) * 1.12) + 50, WIDTH - 6 - size[1])
 			subText.Size = at(subWidth - 47, HEIGHT - 1)
+			subText.TextColor3 = noticeText and YELLOW or RED
+			layerOf[bolt]:set(noticeText and 1 or 0)
 		end
-		local open = isBig()
-		local beside = open or text ~= nil
-		local center = WIDTH / 2 - (beside and (subWidth + 6) / 2 or 0)
+		local center = WIDTH / 2 - (subWidth + 6) / 2
 		subLayer:fade(text and 1 or 0, text and 0.36 or 0.14)
-		power.Visible = open
-		powerLayer:fade(open and 1 or 0, open and 0.4 or 0.14)
-		fadeBase(sub, "BackgroundTransparency", beside and 0 or 1, beside and 0.12 or 0.4)
+		powerLayer:fade(text and noticeText and 0 or 1, 0.24)
 		drive(body, "rect", { size[1], size[2], size[3] }, function(p)
 			rect = { p[1], p[2], p[3] }
 			body.Size = at(p[1], p[2])
 			for _, corner in ipairs(corners) do corner.CornerRadius = UDim.new(0, math.max(0, p[3])) end
 		end, { from = rect, response = response or 0.46, damping = damping or 0.74, epsilon = 0.05 })
-		drive(body, "place", { center, beside and center + size[1] / 2 + 6 or center + size[1] / 2 - HEIGHT, subWidth }, function(p)
+		drive(body, "place", { center, center + size[1] / 2 + 6, subWidth }, function(p)
 			place = { p[1], p[2], p[3] }
 			body.Position = at(p[1], 0)
 			sub.Position, sub.Size = at(p[2], 0), at(p[3], HEIGHT)
@@ -2686,6 +2683,18 @@ local function buildIsland()
 	end
 	local function shrink() setMode(small()) end
 
+	tap(power, function()
+		if not isBig() and noticeText then return end
+		if isBig() or asking then return unload() end
+		asking = true
+		arrange()
+		later(2.5, function()
+			if not asking then return end
+			asking = false
+			arrange()
+		end)
+	end)
+
 	function island.notice(text, seconds)
 		noticeToken = noticeToken + 1
 		local own = noticeToken
@@ -2702,7 +2711,7 @@ local function buildIsland()
 		local viewport = workspace.CurrentCamera.ViewportSize
 		scale.Scale = math.min(rootScale.Scale, 1.4)
 		-- when the pills would reach Roblox's own buttons, sit below them instead
-		local crowded = (viewport.X - SIZES.music[1] * scale.Scale) / 2 < 90
+		local crowded = (viewport.X - (SIZES.music[1] + 6 + HEIGHT) * scale.Scale) / 2 < 90
 		local top = crowded and GuiService:GetGuiInset().Y + 4 or 8
 		island.bottom = top + HEIGHT * scale.Scale
 		if booted then move(frame, "Position", UDim2.new(0.5, 0, 0, top), 0.3) end
