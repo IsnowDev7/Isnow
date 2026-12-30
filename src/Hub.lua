@@ -230,7 +230,11 @@ local function setBase(object, property, value)
 	object[property] = 1 - (1 - value) * layer:shown()
 end
 
+local RIM = 0.5 -- strength of every outline
+local function faint(transparency) return 1 - (1 - transparency) * RIM end
+
 local function fadeBase(object, property, value, response)
+	if property == "Transparency" then value = faint(value) end
 	drive(object, property, { value }, function(p) setBase(object, property, math.clamp(p[1], 0, 1)) end,
 		{ from = { layerOf[object].items[object][property] or 1 }, response = response or 0.2, epsilon = 0.004 })
 end
@@ -275,7 +279,7 @@ end
 
 local function stroke(parent, transparency)
 	return create("UIStroke", {
-		Parent = parent, Color = gray(255), Transparency = transparency, Thickness = 1,
+		Parent = parent, Color = gray(255), Transparency = faint(transparency), Thickness = 1,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	})
 end
@@ -1677,10 +1681,13 @@ local function buildScripts()
 					})
 					return cover
 				end
-				local upper = curtain(192, 22, 16)
+				local upper = curtain(192, 22, 9)
 				setBase(upper, "BackgroundTransparency", 1)
 				curtain(height - 60, 60, 23, true)
-				local thumbBar = box(frame, WIDTH - 5, 194, 2, 30, 1, 90)
+				-- only there while the list moves, inside the card's rounded edge
+				local thumbBar = box(frame, WIDTH - 13, 198, 3, 30, 1.5, 120)
+				setBase(thumbBar, "BackgroundTransparency", 1)
+				local lastMove = 0
 
 				local shown = 0
 				local function append(more)
@@ -1700,10 +1707,10 @@ local function buildScripts()
 					local offset = list.CanvasPosition.Y
 					local total = list.CanvasSize.Y.Offset
 					setBase(upper, "BackgroundTransparency", 1 - math.clamp(offset / 20, 0, 1))
-					local rail = view - 20
+					local rail = view - 56 -- ends above the fade at the bottom
 					local size = math.min(rail, math.max(24, rail * view / total))
-					thumbBar.Size = at(2, size)
-					thumbBar.Position = at(WIDTH - 5, 194 + (rail - size) * math.clamp(offset / math.max(1, total - view), 0, 1))
+					thumbBar.Size = at(3, size)
+					thumbBar.Position = at(WIDTH - 13, 198 + (rail - size) * math.clamp(offset / math.max(1, total - view), 0, 1))
 					if nextPage and not loading and offset > total - view * 2 then
 						loading = true
 						task.spawn(function()
@@ -1722,7 +1729,15 @@ local function buildScripts()
 						end)
 					end
 				end
-				list:GetPropertyChangedSignal("CanvasPosition"):Connect(track)
+				list:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+					track()
+					lastMove = lastMove + 1
+					local own = lastMove
+					fadeBase(thumbBar, "BackgroundTransparency", 0.35, 0.15)
+					later(0.7, function()
+						if own == lastMove and thumbBar.Parent then fadeBase(thumbBar, "BackgroundTransparency", 1, 0.4) end
+					end)
+				end)
 				track()
 			end)
 		end)
@@ -1765,7 +1780,15 @@ local WARN = Color3.fromRGB(255, 186, 92)
 PAGES.Home = function()
 	local recent = settings.Recent
 	local page = newPage(150 + math.max(#recent * 50, 36) + 8)
-	local heading = write(page.root, placeName or "This game", 18, BOLD, TEXT, PAD + 5, 17, 280, 24)
+	local known = (game.GameId or 0) ~= 0 -- 0 in an unpublished place, which has no icon
+	if known then
+		local picture = create("ImageLabel", {
+			Parent = page.root, BackgroundColor3 = gray(34), Position = at(PAD + 2, 13), Size = at(32, 32),
+			Image = "rbxthumb://type=GameIcon&id=" .. string.format("%.0f", game.GameId) .. "&w=150&h=150",
+		})
+		round(picture, 10)
+	end
+	local heading = write(page.root, placeName or "This game", 18, BOLD, TEXT, PAD + (known and 44 or 5), 17, known and 250 or 285, 24)
 	local session = write(page.root, "", 13, REGULAR, MUTED, WIDTH - PAD - 125, 18, 120, 22, {
 		TextXAlignment = Enum.TextXAlignment.Right,
 	})
@@ -2411,7 +2434,7 @@ local function buildIsland()
 	local Spotify, Music = buildSpotify(), buildMusic()
 	local FONT = Font.new("rbxassetid://12187365364", Enum.FontWeight.Medium) -- Inter
 	local HEIGHT, BIG = 38, 410
-	local SIZES = { rest = { 236, HEIGHT, 19 }, music = { 286, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 }, library = { BIG, 200, 34 } }
+	local SIZES = { rest = { 150, HEIGHT, 19 }, music = { 190, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 }, library = { BIG, 200, 34 } }
 	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 }, library = { 8, 6, 26, 8 } }
 	-- your own files have no cover, only a plain note
 	local NOTES = { rest = { 14, 9.5, 19, 0 }, music = { 14, 9.5, 19, 0 }, player = { 26, 32, 30, 0 }, connect = { 14, 9.5, 19, 0 }, library = { 14, 9.5, 19, 0 } }
@@ -2446,7 +2469,7 @@ local function buildIsland()
 	table.insert(corners, bodyCorner)
 	local press = create("UIScale", { Parent = body, Scale = 1 })
 
-	-- small second pill: icon and yellow title
+	-- small second pill, for notices: icon and yellow title
 	local subLayer = newLayer(layer, 0)
 	setBase(sub, "BackgroundTransparency", 0)
 	icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = subLayer })
@@ -2493,7 +2516,7 @@ local function buildIsland()
 
 	-- small: icon at the left, title at the right, nothing between them
 	local function smallTitle(parent, text)
-		local label = write(parent, text, 14, FONT, TEXT, 0, 0, 176, HEIGHT - 1, RIGHT)
+		local label = write(parent, text, 14, FONT, TEXT, 0, 0, 126, HEIGHT - 1, RIGHT)
 		label.AnchorPoint, label.Position = Vector2.new(1, 0), UDim2.new(1, -16, 0, 0)
 		return label
 	end
@@ -2586,11 +2609,11 @@ local function buildIsland()
 
 	local function arrange(response, damping)
 		local size = SIZES[mode]
-		local text = not isBig() and (noticeText or (playing and string.format("%d fps", math.floor(1 / frameTime + 0.5)))) or nil
+		local text = not isBig() and noticeText or nil
 		local subWidth = HEIGHT
 		if text then
 			subText.Text = text
-			subWidth = noticeText and math.min(math.ceil(measure(text, 13, BOLD) * 1.12) + 50, WIDTH - 6 - size[1]) or 96
+			subWidth = math.min(math.ceil(measure(text, 13, BOLD) * 1.12) + 50, WIDTH - 6 - size[1])
 			subText.Size = at(subWidth - 47, HEIGHT - 1)
 		end
 		local center = WIDTH / 2 - (text and (subWidth + 6) / 2 or 0)
@@ -2638,7 +2661,7 @@ local function buildIsland()
 		local viewport = workspace.CurrentCamera.ViewportSize
 		scale.Scale = math.min(rootScale.Scale, 1.4)
 		-- when the pills would reach Roblox's own buttons, sit below them instead
-		local crowded = (viewport.X - WIDTH * scale.Scale) / 2 < 70
+		local crowded = (viewport.X - SIZES.music[1] * scale.Scale) / 2 < 90
 		local top = crowded and GuiService:GetGuiInset().Y + 4 or 8
 		island.bottom = top + HEIGHT * scale.Scale
 		if booted then move(frame, "Position", UDim2.new(0.5, 0, 0, top), 0.3) end
@@ -3019,13 +3042,6 @@ local function buildIsland()
 			local waited = 0
 			while running and waited < wait and not pollNow do waited = waited + task.wait(0.2) end
 			pollNow = false
-		end
-	end)
-
-	task.spawn(function()
-		while running do
-			task.wait(1)
-			if playing and not noticeText and not isBig() then subText.Text = string.format("%d fps", math.floor(1 / frameTime + 0.5)) end
 		end
 	end)
 
