@@ -1,7 +1,7 @@
 --!nocheck
 -- Isnow Hub: a dock that finds and runs scripts from ScriptBlox.
 -- Icons: Solar by 480 Design (CC BY 4.0)
--- Optional: loadstring(source)({ SpotifyClientId = "...", AssetBase = "https://.../assets/icons/" })
+-- Optional: loadstring(source)({ SpotifyClientId = "...", Music = "owner/repo/branch/folder", AssetBase = "https://.../assets/icons/" })
 
 local options = ...
 if type(options) ~= "table" then options = {} end
@@ -58,7 +58,7 @@ local hasFiles = type(writefile) == "function" and type(readfile) == "function"
 	and type(isfile) == "function" and type(isfolder) == "function" and type(makefolder) == "function"
 local hasAssets = hasFiles and type(getcustomasset) == "function"
 
-local settings = { HidePatched = true, KeylessOnly = false, Blur = false, ToggleKey = "RightShift", Recent = {}, Saved = {} }
+local settings = { HidePatched = true, KeylessOnly = false, Blur = false, ToggleKey = "RightShift", MusicSource = "spotify", Volume = 1, Recent = {}, Saved = {} }
 
 if hasFiles then
 	pcall(function()
@@ -381,7 +381,7 @@ local ICON_NAMES = {
 	"house-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
 	"magnifier-linear", "arrow-right-linear", "heart-linear", "heart-bold",
 	"music-notes-bold", "bolt-bold", "play-bold", "pause-bold", "rewind-back-bold", "rewind-forward-bold",
-	"shuffle-linear", "repeat-linear",
+	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off",
 }
 
 local function loadIcon(name)
@@ -2305,19 +2305,125 @@ local function buildSpotify()
 	return Spotify
 end
 
+---------------------------------------------------------------- your music
+
+-- Audio files from a public GitHub folder and from IsnowHub/music, as one list.
+-- A song from GitHub is downloaded once, the first time it is needed.
+local function buildMusic()
+	local PLACE = FOLDER .. "/music"
+	local owner, repo, branch, folder = string.match(options.Music or "IsnowDev7/Isnow/ui-library/music", "^([^/]+)/([^/]+)/([^/]+)/?(.*)$")
+	local AUDIO = { mp3 = true, ogg = true, wav = true, flac = true }
+	local PICTURE = { png = true, jpg = true, jpeg = true }
+	local Music = { songs = {}, available = hasAssets }
+	local online, asked = nil, -1000
+
+	if hasAssets then
+		pcall(function() if not isfolder(PLACE) then makefolder(PLACE) end end)
+	end
+
+	local function split(file)
+		local name, extension = string.match(file, "^(.+)%.(%w+)$")
+		return name, extension and string.lower(extension)
+	end
+
+	-- names, sizes and addresses; the last good list is kept for when GitHub is out of reach
+	local function lookOnline()
+		if not owner or os.clock() - asked < 60 then return end
+		asked = os.clock()
+		local body = httpGet("https://api.github.com/repos/" .. owner .. "/" .. repo .. "/contents/"
+			.. string.gsub(folder, " ", "%%20") .. "?ref=" .. branch)
+		local ok, found = pcall(function() return HttpService:JSONDecode(body) end)
+		if ok and type(found) == "table" and found[1] then
+			online = {}
+			for _, item in ipairs(found) do
+				local _, extension = split(tostring(item.name))
+				if item.type == "file" and item.download_url and (AUDIO[extension] or PICTURE[extension]) then
+					table.insert(online, { name = item.name, size = item.size, url = item.download_url })
+				end
+			end
+			pcall(function() writefile(FOLDER .. "/music.json", HttpService:JSONEncode(online)) end)
+		elseif not online then
+			pcall(function() online = HttpService:JSONDecode(readfile(FOLDER .. "/music.json")) end)
+		end
+	end
+
+	-- Yields.
+	function Music.refresh()
+		if not hasAssets then return end
+		lookOnline()
+		local files = {}
+		local function add(name, url, size, isLocal)
+			name = string.gsub(name, '[\\/:*?"<>|]', "_")
+			local file = files[name] or { name = name }
+			file.url, file.size, file.ready = file.url or url, file.size or size, file.ready or isLocal
+			files[name] = file
+		end
+		for _, item in ipairs(online or {}) do add(item.name, item.url, item.size) end
+		if type(listfiles) == "function" then
+			pcall(function()
+				for _, path in ipairs(listfiles(PLACE)) do add(string.match(path, "([^/\\]+)$"), nil, nil, true) end
+			end)
+		end
+		local pictures, songs = {}, {}
+		for _, file in pairs(files) do
+			local name, extension = split(file.name)
+			if PICTURE[extension] then pictures[name] = file end
+		end
+		local known = {}
+		for _, song in ipairs(Music.songs) do known[song.file.name] = song end
+		for _, file in pairs(files) do
+			local name, extension = split(file.name)
+			if AUDIO[extension] then
+				local artist, title = string.match(name, "^(.-)%s+%-%s+(.+)$")
+				local song = known[file.name] or { id = "file:" .. file.name }
+				song.file, song.picture = file, pictures[name]
+				song.name, song.artist = title or name, artist or ""
+				table.insert(songs, song)
+			end
+		end
+		table.sort(songs, function(a, b) return string.lower(a.file.name) < string.lower(b.file.name) end)
+		Music.songs = songs
+	end
+
+	-- Yields. Returns something a Sound or an ImageLabel can use, or nil and why.
+	function Music.asset(file)
+		local path = PLACE .. "/" .. file.name
+		while file.busy do task.wait(0.1) end
+		local ok, there = pcall(isfile, path)
+		if not (ok and there) then
+			if not file.url then return nil, "That file is gone" end
+			file.busy = true
+			local data = httpGet(file.url)
+			local whole = data and (not file.size or #data == file.size)
+			local saved = whole and pcall(writefile, path, data)
+			file.busy = false
+			if not data then return nil, "Couldn't download it from GitHub" end
+			if not whole then return nil, "The download was cut off, try again" end
+			if not saved then return nil, "Couldn't save it on this device" end
+		end
+		file.ready = true
+		local made, asset = pcall(getcustomasset, path)
+		if made then return asset end
+		return nil, "This executor can't load that file"
+	end
+
+	return Music
+end
+
 ---------------------------------------------------------------- island
 
 -- Tap hides or shows the window and the dock. Hold opens the music player.
 local function buildIsland()
-	local Spotify = buildSpotify()
+	local Spotify, Music = buildSpotify(), buildMusic()
 	local FONT = Font.new("rbxassetid://12187365364", Enum.FontWeight.Medium) -- Inter
 	local HEIGHT, BIG = 38, 410
-	local SIZES = { rest = { 236, HEIGHT, 19 }, music = { 286, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 } }
-	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 } }
+	local SIZES = { rest = { 236, HEIGHT, 19 }, music = { 286, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 }, library = { BIG, 200, 34 } }
+	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 }, library = { 8, 6, 26, 8 } }
 	local RIGHT = { TextXAlignment = Enum.TextXAlignment.Right }
 	local YELLOW = Color3.fromRGB(255, 204, 0)
 
 	local mode, track, playing, busy = "rest", nil, false, false
+	local source = settings.MusicSource == "files" and "files" or "spotify"
 	local layer = newLayer(base, 0)
 	local frame = create("Frame", {
 		Parent = gui, Layer = layer, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0),
@@ -2459,13 +2565,28 @@ local function buildIsland()
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
 
+	-- library
+	local library = group("library", BIG)
+	local count = write(library, "", 13, FONT, gray(172), BIG - 176, 18, 152, 30, RIGHT)
+	local chips = {}
+	local function chip(name, text, x, w, callback)
+		local target = hit(library, x, 18, w, 30, 15, 34)
+		local label = write(target, text, 13, FONT, TEXT, 0, 0, w, 29, { TextXAlignment = Enum.TextXAlignment.Center })
+		feel(target, function() end, function() end, 0.94)
+		tap(target, callback)
+		chips[name] = function(on)
+			move(target, "BackgroundColor3", gray(on and 240 or 34), 0.2)
+			move(label, "TextColor3", gray(on and 14 or 220), 0.2)
+		end
+	end
+
 	------------------------------------------------------------ shape
 
 	local rect, place = { HEIGHT, HEIGHT, 19 }, { WIDTH / 2, WIDTH / 2, HEIGHT }
 	local noticeText, noticeToken = nil, 0
 
 	local function small() return track and "music" or "rest" end
-	local function isBig() return mode == "player" or mode == "connect" end
+	local function isBig() return SIZES[mode][2] > HEIGHT end
 
 	local function arrange(response, damping)
 		local size = SIZES[mode]
@@ -2535,6 +2656,7 @@ local function buildIsland()
 	end
 
 	function island.leave()
+		island.hush()
 		mode = small()
 		drive(body, "rect", { HEIGHT, HEIGHT, 19 }, function(p) body.Size = at(p[1], p[2]) end, { from = rect, response = 0.3, epsilon = 0.05 })
 		move(frame, "Position", UDim2.new(0.5, 0, 0, -90), 0.45)
@@ -2565,6 +2687,14 @@ local function buildIsland()
 	local shuffle, repeating = false, "off"
 	local shuffleImage, repeatImage, pauseImage, playImage
 	local scrubbing
+	local volumeImage
+	local sound = Instance.new("Sound")
+	sound.Name, sound.Volume, sound.Parent = "IsnowHubMusic", settings.Volume, game:GetService("SoundService")
+
+	function island.hush()
+		move(sound, "Volume", 0, 0.3)
+		later(0.45, function() sound:Destroy() end)
+	end
 
 	local function now()
 		return math.clamp(position + (playing and os.clock() - stamp or 0), 0, length)
@@ -2581,6 +2711,9 @@ local function buildIsland()
 		move(repeatImage, "ImageColor3", repeating ~= "off" and gray(255) or gray(118), 0.2)
 		local name = repeating == "track" and "repeat-one-linear" or "repeat-linear"
 		if icons[name] then repeatImage.Image = icons[name] end
+		local level = settings.Volume
+		volumeImage.Image = icons[level == 0 and "volume-off" or level < 0.6 and "volume-small-bold" or "volume-loud-bold"] or ""
+		move(volumeImage, "ImageColor3", source == "files" and gray(255) or gray(70), 0.2)
 	end
 
 	local lineToken = 0
@@ -2588,11 +2721,18 @@ local function buildIsland()
 		lineToken = lineToken + 1
 		artist.Text = text
 	end
-	local function resetArtist() setArtist(track and track.artist or "Press play in Spotify") end
+	local function resetArtist() setArtist(track and track.artist or source == "files" and "Pick a song from the list" or "Press play in Spotify") end
 	local function explain(text)
 		setArtist(text)
 		local own = lineToken
 		later(3, function() if own == lineToken then resetArtist() end end)
+	end
+
+	-- songs without a cover get a color of their own
+	local function tint(name)
+		local seed = 0
+		for i = 1, #name do seed = (seed * 31 + string.byte(name, i)) % 360 end
+		return Color3.fromHSV(seed / 360, 0.5, 0.46)
 	end
 
 	local function setTrack(item)
@@ -2604,14 +2744,20 @@ local function buildIsland()
 		fadeBase(picture, "ImageTransparency", 1, 0.2)
 		fadeBase(note, "ImageTransparency", 0, 0.2)
 		fadeBase(glow, "ImageTransparency", 1, 0.3)
-		if item and item.image then
-			withThumbnail(item.image, function(asset)
-				if not asset or track ~= item then return end
-				picture.Image = asset
-				fadeBase(picture, "ImageTransparency", 0, 0.35)
-				fadeBase(note, "ImageTransparency", 1, 0.2)
-			end)
-			withThumbnail("https://wsrv.nl/?w=96&h=96&blur=14&output=png&url=" .. HttpService:UrlEncode(item.image), function(asset)
+		move(cover, "BackgroundColor3", item and tint(item.name) or gray(38), 0.3)
+		local function draw(asset)
+			if not asset or track ~= item then return end
+			picture.Image = asset
+			fadeBase(picture, "ImageTransparency", 0, 0.35)
+			fadeBase(note, "ImageTransparency", 1, 0.2)
+		end
+		if item and item.picture then
+			task.spawn(function() draw((Music.asset(item.picture))) end)
+		end
+		if item and item.image then withThumbnail(item.image, draw) end
+		local light = item and (item.image or item.picture and item.picture.url)
+		if light then
+			withThumbnail("https://wsrv.nl/?w=96&h=96&blur=14&output=png&url=" .. HttpService:UrlEncode(light), function(asset)
 				if not asset or track ~= item then return end
 				glow.Image = asset
 				fadeBase(glow, "ImageTransparency", 0.25, 0.7)
@@ -2638,7 +2784,7 @@ local function buildIsland()
 	local function poll()
 		local began, asked = acted, os.clock()
 		local code, state, headers = Spotify.call("GET", "")
-		if began ~= acted or not running then return code, 1 end
+		if began ~= acted or not running or source ~= "spotify" then return code, 1 end
 		if code == 200 then
 			local was = playing
 			playing, shuffle, repeating = state.is_playing == true, state.shuffle_state == true, state.repeat_state or "off"
@@ -2666,7 +2812,7 @@ local function buildIsland()
 		local own = acted
 		task.spawn(function()
 			local code, answer = Spotify.call(method, path)
-			if not running or own ~= acted then return end
+			if not running or own ~= acted or source ~= "spotify" then return end
 			if code == 403 then
 				local reason = type(answer.error) == "table" and answer.error.reason
 				explain(reason == "PREMIUM_REQUIRED" and "Spotify Premium is needed for this" or "Spotify doesn't allow that right now")
@@ -2682,26 +2828,156 @@ local function buildIsland()
 		end)
 	end
 
+	local function setSource(name)
+		if source == name then return end
+		if name == "files" and playing then command("PUT", "/pause") end
+		if name == "spotify" then sound:Pause() end
+		source, settings.MusicSource = name, name
+		saveSettings()
+		acted = acted + 1
+		playing, position, length = false, 0, 0
+		setTrack(nil)
+		paintControls()
+		if not isBig() then arrange() end
+		if name == "spotify" then pollNow = true end
+	end
+
+	local drawSongs
+	local loading, upcoming = 0, nil
+
+	local function indexOf(song)
+		for i, one in ipairs(Music.songs) do
+			if one == song then return i end
+		end
+	end
+
+	-- the song after this one; nil at the end of the list
+	local function after(song, wrap)
+		local songs = Music.songs
+		if #songs == 0 then return nil end
+		if shuffle and #songs > 1 then
+			local pick
+			repeat pick = songs[math.random(#songs)] until pick ~= song
+			return pick
+		end
+		return songs[(indexOf(song) or 0) + 1] or (wrap and songs[1] or nil)
+	end
+
+	local function setPlaying(on)
+		position, stamp = sound.TimePosition, os.clock()
+		playing = on
+		if on then sound:Resume() else sound:Pause() end
+		paintControls()
+		if drawSongs then drawSongs() end
+		if not isBig() then arrange() end
+	end
+
+	local function playSong(song)
+		if not song then return end
+		setSource("files")
+		loading = loading + 1
+		local own = loading
+		sound:Stop()
+		playing, position, length = false, 0, 0
+		setTrack(song)
+		setArtist(song.file.ready and song.artist or "Downloading")
+		paintControls()
+		if drawSongs then drawSongs() end
+		task.spawn(function()
+			local asset, reason = Music.asset(song.file)
+			if own ~= loading or not running or source ~= "files" then return end
+			if asset then
+				sound.SoundId = asset
+				local waited = 0
+				while not sound.IsLoaded and waited < 10 do waited = waited + task.wait(0.05) end
+				if own ~= loading or not running or source ~= "files" then return end
+				if not sound.IsLoaded then asset, reason = nil, "Roblox can't play this file" end
+			end
+			if not asset then
+				setArtist(reason)
+				if drawSongs then drawSongs() end
+				return
+			end
+			resetArtist()
+			sound.TimePosition = 0
+			sound:Play()
+			position, stamp, length, playing = 0, os.clock(), sound.TimeLength, true
+			paintControls()
+			if drawSongs then drawSongs() end
+			if not isBig() then arrange() end
+			-- have the next one ready, so songs follow each other without a wait
+			upcoming = after(song, true)
+			if upcoming and upcoming ~= song and not upcoming.file.ready then Music.asset(upcoming.file) end
+		end)
+	end
+
+	local function skip(ended)
+		local nextSong = upcoming and indexOf(upcoming) and upcoming or after(track, true)
+		upcoming = nil
+		if ended and repeating == "track" then
+			playSong(track)
+		elseif ended and repeating == "off" and not shuffle and indexOf(track) == #Music.songs then
+			playing, position = false, 0
+			paintControls()
+			if drawSongs then drawSongs() end
+			if not isBig() then arrange() end
+		else
+			playSong(nextSong)
+		end
+	end
+	sound.Ended:Connect(function()
+		if running and source == "files" and playing and track then skip(true) end
+	end)
+
 	local playTarget
-	local _, backImage = control(BIG / 2 - 66, "rewind-back-bold", 25, function() command("POST", "/previous") end)
+	control(BIG / 2 - 66, "rewind-back-bold", 25, function()
+		if source == "spotify" then return command("POST", "/previous") end
+		local index = track and indexOf(track)
+		if index and sound.TimePosition > 3 then
+			sound.TimePosition, position, stamp = 0, 0, os.clock()
+		else
+			upcoming = nil
+			playSong(index and Music.songs[index - 1] or Music.songs[#Music.songs])
+		end
+	end)
 	playTarget, pauseImage = control(BIG / 2, "pause-bold", 29, function()
+		if source == "files" then
+			if not track or not sound.IsLoaded or sound.SoundId == "" then return playSong(track or Music.songs[1]) end
+			if not playing and sound.TimePosition <= 0 then return playSong(track) end
+			return setPlaying(not playing)
+		end
 		position, stamp = now(), os.clock()
 		playing = not playing
 		paintControls()
 		command("PUT", playing and "/play" or "/pause")
 	end)
 	playImage = icon(playTarget, "play-bold", 30, TEXT, 0, 0, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.53, 0.5) })
-	control(BIG / 2 + 66, "rewind-forward-bold", 25, function() command("POST", "/next") end)
-	_, shuffleImage = control(BIG / 2 - 144, "shuffle-linear", 20, function()
-		shuffle = not shuffle
-		paintControls()
-		command("PUT", "/shuffle?state=" .. tostring(shuffle))
+	control(BIG / 2 + 66, "rewind-forward-bold", 25, function()
+		if source == "spotify" then return command("POST", "/next") end
+		skip(false)
 	end)
-	_, repeatImage = control(BIG / 2 + 144, "repeat-linear", 20, function()
+	_, shuffleImage = control(BIG / 2 - 163, "shuffle-linear", 19, function()
+		shuffle = not shuffle
+		upcoming = nil
+		paintControls()
+		if source == "spotify" then command("PUT", "/shuffle?state=" .. tostring(shuffle)) end
+	end)
+	_, repeatImage = control(BIG / 2 - 118, "repeat-linear", 19, function()
 		repeating = repeating == "off" and "context" or repeating == "context" and "track" or "off"
 		paintControls()
-		command("PUT", "/repeat?state=" .. repeating)
+		if source == "spotify" then command("PUT", "/repeat?state=" .. repeating) end
 	end)
+	_, volumeImage = control(BIG / 2 + 118, "volume-loud-bold", 20, function()
+		if source == "spotify" then return explain("Use the volume of the device it plays on") end
+		local level = settings.Volume
+		level = level > 0.8 and 0.6 or level > 0.5 and 0.3 or level > 0 and 0 or 1
+		settings.Volume = level
+		saveSettings()
+		move(sound, "Volume", level, 0.3)
+		paintControls()
+		explain(level == 0 and "Muted" or string.format("Volume %d%%", math.floor(level * 100 + 0.5)))
+	end)
+	control(BIG / 2 + 163, "playlist-bold", 20, function() island.openLibrary() end)
 	task.spawn(loadIcon, "repeat-one-linear")
 	setTrack(nil)
 	title.Text = "Nothing playing"
@@ -2721,11 +2997,19 @@ local function buildIsland()
 			scrubbing = nil
 			move(rail, "Size", at(270, 6), 0.3)
 			move(rail, "Position", at(70, 111), 0.3)
-			command("PUT", "/seek?position_ms=" .. string.format("%d", math.floor(position * 1000)))
+			if source == "files" then
+				sound.TimePosition = math.min(position, math.max(0, length - 0.2))
+			else
+				command("PUT", "/seek?position_ms=" .. string.format("%d", math.floor(position * 1000)))
+			end
 		end }
 	end)
 
 	connect(RunService.RenderStepped, function()
+		if source == "files" and playing then
+			position, stamp = sound.TimePosition, os.clock()
+			if sound.TimeLength > 0 then length = sound.TimeLength end
+		end
 		if not groups.player.frame.Visible then return end
 		local at_ = scrubbing and scrubbing * length or now()
 		fill.Size = UDim2.new(length > 0 and at_ / length or 0, 0, 1, 0)
@@ -2741,7 +3025,7 @@ local function buildIsland()
 	task.spawn(function()
 		while running do
 			local wait = 1
-			if Spotify.available and Spotify.signedIn() then
+			if source == "spotify" and Spotify.available and Spotify.signedIn() then
 				local _, seconds = poll()
 				wait = seconds
 			end
@@ -2802,7 +3086,7 @@ local function buildIsland()
 			local ok, reason = Spotify.finish(text)
 			local code
 			if ok then
-				code = poll()
+				code = Spotify.call("GET", "")
 				if code == 403 then
 					ok, reason = false, "Add this account under User Management first."
 					Spotify.signOut()
@@ -2812,11 +3096,106 @@ local function buildIsland()
 			field.Text = ""
 			busy = false
 			if ok then
+				setSource("spotify")
+				pollNow = true
 				if mode == "connect" then setMode("player") end
 			else
 				status.Text = reason
 			end
 		end)
+	end)
+
+	------------------------------------------------------------ library
+
+	local list, listLayer
+	local offset = 0
+	drawSongs = function(animated)
+		if mode ~= "library" then return end
+		if list then
+			listLayer:drop()
+			list:Destroy()
+		end
+		local songs = Music.songs
+		local room = (workspace.CurrentCamera.ViewportSize.Y - 24 - (MARGIN + DOCK_HEIGHT) * rootScale.Scale) / scale.Scale
+		local height = math.min(64 + math.max(1, math.min(#songs, 5)) * 50 + 12, math.max(130, room))
+		if #songs == 0 then height = 148 end
+		if SIZES.library[2] ~= height then
+			SIZES.library[2] = height
+			arrange()
+		end
+		count.Text = #songs == 0 and "" or #songs == 1 and "1 song" or #songs .. " songs"
+		listLayer = newLayer(groups.library.layer, 1)
+		if #songs == 0 then
+			list = write(library, not Music.available and "This executor can't play files."
+				or Music.busy and "Looking for songs" or "No songs yet. Add MP3s to the music folder on GitHub, or to IsnowHub/music on this device.",
+				14, FONT, gray(172), 26, 62, BIG - 52, 66, { Layer = listLayer, TextWrapped = true })
+			return
+		end
+		list = create("ScrollingFrame", {
+			Parent = library, Layer = listLayer, BackgroundTransparency = 1, Position = at(0, 60), Size = at(BIG, height - 68), ZIndex = 2,
+			CanvasSize = at(0, #songs * 50 + 6), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+		})
+		list.CanvasPosition = Vector2.new(0, offset)
+		list:GetPropertyChangedSignal("CanvasPosition"):Connect(function() offset = list.CanvasPosition.Y end)
+		for i, song in ipairs(songs) do
+			local on = song == track
+			local parent = animated and reveal(list, math.min(i, 7) * 0.035, 14) or list
+			local target = hit(parent, 14, 2 + (i - 1) * 50, BIG - 28, 46, 16, on and 46 or 24)
+			feel(target, function() move(target, "BackgroundColor3", gray(on and 46 or 24), 0.2) end,
+				function() move(target, "BackgroundColor3", gray(on and 54 or 36), 0.2) end, 0.97)
+			local art = box(target, 7, 7, 32, 32, 9, 255)
+			art.BackgroundColor3 = tint(song.name)
+			icon(art, "music-notes-bold", 15, gray(235), 8.5, 8.5)
+			if song.picture and song.picture.ready then
+				local image = create("ImageLabel", {
+					Parent = art, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Crop, ImageTransparency = 0,
+				})
+				round(image, 9)
+				task.spawn(function()
+					local asset = Music.asset(song.picture)
+					if asset and image.Parent then image.Image = asset end
+				end)
+			end
+			local below = song.artist ~= ""
+			write(target, song.name, 14, FONT, TEXT, 50, below and 6 or 0, BIG - 170, below and 18 or 45)
+			if below then write(target, song.artist, 12, FONT, gray(160), 50, 24, BIG - 170, 15) end
+			write(target, on and (playing and "Playing" or song.file.busy and "Downloading" or "Paused") or song.file.ready and "" or "Online",
+				12, FONT, on and playing and YELLOW or gray(140), BIG - 118, 0, 76, 45, RIGHT)
+			tap(target, function()
+				if song == track and source == "files" and sound.IsLoaded then
+					if not playing then setPlaying(true) end
+				else
+					upcoming = nil
+					playSong(song)
+				end
+				setMode("player")
+			end)
+		end
+	end
+
+	function island.openLibrary()
+		setMode("library")
+		chips.files(true)
+		chips.spotify(false)
+		Music.busy = #Music.songs == 0
+		drawSongs(true)
+		task.spawn(function()
+			local before = #Music.songs
+			Music.refresh()
+			Music.busy = false
+			if running and mode == "library" then drawSongs(before == 0) end
+		end)
+	end
+
+	chip("files", "My music", 16, 86, function() end)
+	chip("spotify", "Spotify", 108, 74, function()
+		if Spotify.signedIn() then
+			setSource("spotify")
+			setMode("player")
+		else
+			drawConnect()
+			setMode("connect")
+		end
 	end)
 
 	------------------------------------------------------------ touch
@@ -2834,12 +3213,11 @@ local function buildIsland()
 			if pressed ~= own or isBig() then return end
 			held = true
 			move(press, "Scale", 1, 0.4, 0.6)
-			if Spotify.signedIn() then
+			if source == "spotify" and Spotify.signedIn() or source == "files" and track then
 				setMode("player")
-				pollNow = true
+				pollNow = source == "spotify"
 			else
-				drawConnect()
-				setMode("connect")
+				island.openLibrary()
 			end
 		end)
 	end)
@@ -2851,7 +3229,7 @@ local function buildIsland()
 	tap(touch, function()
 		if held then
 			held = false
-		elseif mode == "connect" then
+		elseif mode == "connect" or mode == "library" then
 			shrink()
 		elseif mode == "player" then
 			shrink()
@@ -2861,7 +3239,7 @@ local function buildIsland()
 		end
 	end)
 	connect(UserInputService.InputBegan, function(input)
-		if mode ~= "player" or not isPress(input) then return end
+		if (mode ~= "player" and mode ~= "library") or not isPress(input) then return end
 		local corner, size = body.AbsolutePosition, body.AbsoluteSize
 		local x, y = input.Position.X - corner.X, input.Position.Y - corner.Y
 		if x < 0 or y < 0 or x > size.X or y > size.Y then shrink() end
@@ -2869,6 +3247,7 @@ local function buildIsland()
 
 	function island.signOut()
 		Spotify.signOut()
+		if source ~= "spotify" then return end
 		playing = false
 		setTrack(nil)
 		paintControls()

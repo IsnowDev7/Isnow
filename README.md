@@ -16,7 +16,14 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/
 - **Home:** frame rate, ping, players and the scripts you ran last.
 - **Settings:** hide patched scripts, keyless only, background blur, shortcut, storage and unload.
 - **Island:** the pill at the top. Tap it to hide the window and the dock, tap again to bring them back.
-  Hold it for the Spotify player.
+  Hold it for the music player: your own files, or Spotify.
+
+### Your music
+
+Put MP3, OGG, WAV or FLAC files in the [`music`](music) folder of this repo, or in `IsnowHub/music` on your
+device. The island lists both. Songs from GitHub are downloaded once, when you first play them. Name a file
+`Artist - Title.mp3` to show both, and add `Artist - Title.png` for a cover. To use another public folder, pass
+`Music = "owner/repo/branch/folder"` next to `SpotifyClientId`.
 
 ### Spotify
 
