@@ -29,9 +29,29 @@ See `example.lua` for every element.
 
 Values with a `Flag` are stored in `Isnow.Flags`. `RightShift` hides and shows the window.
 
+## Isnow Hub
+
+`src/Hub.lua` is a dock that finds and runs scripts from [ScriptBlox](https://scriptblox.com). It is
+separate from the window library above and needs an executor with `game:HttpGet`, `loadstring` and
+`getcustomasset`.
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/src/Hub.lua"))()
+```
+
+- **Scripts:** shows scripts for the game you are in, or the most viewed universal ones. Search as you
+  type, then open a script to see its views, likes, author and description before you run it.
+- **Home, Player, Settings:** server info and recent scripts, account info, search filters and shortcut.
+- `RightShift` or a tap on the clock hides the dock. `getgenv().IsnowHub.Unload()` removes it.
+- Settings, icons and thumbnails are saved in the `IsnowHub` folder of your executor's workspace.
+- ScriptBlox thumbnails that are not PNG or JPEG are converted through the public proxy
+  [wsrv.nl](https://wsrv.nl).
+
+To load icons from somewhere else, pass a table: `loadstring(source)({ AssetBase = "https://.../icons/" })`.
+
 ## Icons
 
-Included: `book`, `eye`, `user`, `settings`, `star`, `warning`, `close`, `minimize`.
+For the window library: `book`, `eye`, `user`, `settings`, `star`, `warning`, `close`, `minimize`.
 Executors with `getcustomasset` download them automatically. In Roblox Studio, upload the PNGs in
 `assets/icons` and set `Isnow.Icons.user = "rbxassetid://..."` before creating the window.
 
