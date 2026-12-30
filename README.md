@@ -54,7 +54,14 @@ file. `getgenv().IsnowHub:SpotifySignOut()` signs out. The Client Secret is neve
 ### Your own tabs
 
 Add up to three tabs of your own with `Isnow:Tab({ Title, Icon, Description })`, then `Tab:Section`, `Button`,
-`Toggle`, `Slider`, `Dropdown` and `Input`. `Icon` takes any Solar icon name. See `example.lua`.
+`Toggle`, `Slider`, `Dropdown`, `Input` and these. `Icon` takes any Solar icon name. See `example.lua`.
+
+| Call | Options |
+|---|---|
+| `Tab:Hold` | `Title`, `Seconds`, `Color`, `Callback`: runs only after being held the whole time |
+| `Tab:ImageCard` | `Title`, `Text`, `Image` (web address, `rbxassetid://` or `rbxthumb://`), `Height`, `Button`, `Callback` |
+| `Tab:Graph` | `Title`, `Get`, `Interval`, `Points`, `Suffix` or `Format`, `Min`, `Max`; or feed it with `:Push(value)` |
+| `Tab:Choice` | `Title`, `Values` (names, or `{ Title, Text, Icon }`), `Default`, `Flag`, `Callback` |
 
 `RightShift`, the clock and the island all hide or show the hub. `getgenv().IsnowHub.Unload()` removes it and undoes
 the FPS booster. Settings, icons and thumbnails are saved in the `IsnowHub` folder of your

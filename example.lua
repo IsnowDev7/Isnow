@@ -13,6 +13,41 @@ local Tab = Isnow:Tab({
 	Description = "My own scripts and toggles.",
 })
 
+Tab:ImageCard({
+	Title = "Just a baseplate",
+	Text = "Your own banner goes here",
+	Image = "https://raw.githubusercontent.com/IsnowDev7/Isnow/ui-library/assets/banner.png", -- or rbxassetid://...
+	Button = "Say hi",
+	Callback = function()
+		Isnow:Notify("Hi, " .. LocalPlayer.DisplayName, 2)
+	end,
+})
+
+local Stats = game:GetService("Stats")
+Tab:Graph({
+	Title = "Ping",
+	Suffix = " ms",
+	Get = function()
+		return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+	end,
+})
+
+Tab:Choice({
+	Title = "Walk speed",
+	Values = {
+		{ Title = "Normal", Text = "16", Icon = "user-rounded-bold" },
+		{ Title = "Fast", Text = "32", Icon = "bolt-bold" },
+		{ Title = "Super", Text = "80", Icon = "star-bold" },
+	},
+	Default = "Normal",
+	Callback = function(choice)
+		local speeds = { Normal = 16, Fast = 32, Super = 80 }
+		local character = LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid then humanoid.WalkSpeed = speeds[choice] end
+	end,
+})
+
 Tab:Section("World")
 
 local before = { Brightness = Lighting.Brightness, GlobalShadows = Lighting.GlobalShadows }
@@ -46,8 +81,9 @@ Tab:Slider({
 
 Tab:Section("Me")
 
-Tab:Button({
+Tab:Hold({
 	Title = "Reset character",
+	Seconds = 1.5,
 	Callback = function()
 		local character = LocalPlayer.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")

@@ -3700,6 +3700,236 @@ local function addTab(config)
 		end)
 	end
 
+	-- fires only after being held down for the whole time
+	function Tab:Hold(c)
+		local seconds = c.Seconds or 1.5
+		return add(c, 42, function(_, parent, y, page, list)
+			local target = row(parent, y, nil)
+			local fill = box(target, 0, 0, 30, 42, 15, 255)
+			fill.BackgroundColor3 = c.Color or Color3.fromRGB(232, 58, 58)
+			setBase(fill, "BackgroundTransparency", 1)
+			write(target, c.Title or "Hold", 14, MEDIUM, TEXT, 15, 0, w - 120, 41, { ZIndex = 2 })
+			local idle = string.format("Hold %.1f s", seconds)
+			local readout = write(target, idle, 14, REGULAR, SOFT, w - 105, 0, 90, 41, { TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 2 })
+			local holding, start
+			local function release(text)
+				if not holding then return end
+				holding = nil
+				readout.Text = text or idle
+				move(readout, "TextColor3", SOFT, 0.25)
+				move(fill, "Size", at(text and w or 30, 42), 0.35)
+				fadeBase(fill, "BackgroundTransparency", 1, text and 0.6 or 0.35)
+				if text then later(1.2, function() if not holding and readout.Parent then readout.Text = idle end end) end
+			end
+			target.InputBegan:Connect(function(input)
+				if not page.live or holding then return end
+				if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+				local own = {}
+				holding, start = own, os.clock()
+				local from = list.CanvasPosition.Y
+				dragging = { input = input, move = function() end, done = function() if holding == own then release() end end }
+				fadeBase(fill, "BackgroundTransparency", 0, 0.12)
+				move(readout, "TextColor3", TEXT, 0.15)
+				task.spawn(function()
+					while running and holding == own do
+						local passed = os.clock() - start
+						-- scrolling the list or leaving the page lets go
+						if not page.live or math.abs(list.CanvasPosition.Y - from) > 4 then return release() end
+						if passed >= seconds then
+							release("Done")
+							if c.Callback then task.spawn(c.Callback) end
+							return
+						end
+						move(fill, "Size", at(30 + (w - 30) * passed / seconds, 42), 0.08, 1)
+						readout.Text = string.format("%.1f s", seconds - passed)
+						task.wait()
+					end
+				end)
+			end)
+		end)
+	end
+
+	-- Image: a web address, "rbxassetid://..." or "rbxthumb://..."
+	function Tab:ImageCard(c)
+		local tall = c.Height or 100
+		return add(c, tall + 58, function(_, parent, y, page)
+			local card = box(parent, PAD, y, w, tall + 58, 16, 24)
+			local source = tostring(c.Image or "")
+			if string.sub(source, 1, 3) == "rbx" then
+				local picture = create("ImageLabel", {
+					Parent = card, BackgroundColor3 = gray(34), Size = at(w, tall + 16), Image = source, ScaleType = Enum.ScaleType.Crop,
+				})
+				round(picture, 16)
+			else
+				thumbnail(card, 0, 0, w, tall + 16, 16, source)
+			end
+			-- squares off the picture's lower corners
+			box(card, 0, tall, w, 16, nil, 24).ZIndex = 2
+			stroke(card, 0.93)
+			local pill = c.Button and math.ceil(measure(c.Button, 14, MEDIUM)) + 30 or 0
+			local room = w - 30 - (pill > 0 and pill + 12 or 0)
+			write(card, c.Title or "", 15, BOLD, TEXT, 15, tall + (c.Text and 9 or 18), room, 21, { ZIndex = 3 })
+			if c.Text then write(card, c.Text, 13, REGULAR, SOFT, 15, tall + 30, room, 17, { ZIndex = 3 }) end
+			if c.Button then
+				local target = hit(card, w - 14 - pill, tall + 13, pill, 32, 16, 236)
+				target.ZIndex = 3
+				write(target, c.Button, 14, MEDIUM, gray(16), 0, 0, pill, 31, { TextXAlignment = Enum.TextXAlignment.Center })
+				feel(target, function() move(target, "BackgroundColor3", gray(236), 0.2) end, function() move(target, "BackgroundColor3", gray(255), 0.2) end)
+				tap(target, function() if c.Callback then task.spawn(c.Callback) end end, page)
+			end
+		end)
+	end
+
+	-- `Get` is read every `Interval` seconds; without it, feed the graph with :Push(value)
+	function Tab:Graph(c)
+		local points, interval = math.max(4, c.Points or 30), math.max(0.1, c.Interval or 0.3)
+		local history, last, low, high = {}, os.clock(), nil, nil
+		local redraw
+		local function show(value)
+			if c.Format then return tostring(c.Format(value)) end
+			return string.format("%.0f", value) .. (c.Suffix or "")
+		end
+		local graph = add(c, 108, function(_, parent, y, page)
+			local card = box(parent, PAD, y, w, 108, 16, 24)
+			stroke(card, 0.93)
+			write(card, c.Title or "", 14, MEDIUM, TEXT, 15, 11, w - 150, 20)
+			local readout = write(card, "", 14, MEDIUM, TEXT, w - 135, 11, 120, 20, { TextXAlignment = Enum.TextXAlignment.Right })
+			local width, tall = w - 30, 54
+			local step = width / (points - 2)
+			local window = box(card, 15, 42, width, tall)
+			window.ClipsDescendants = true
+			local strip = box(window, 0, 0, width + step, tall)
+			local lines, columns = {}, {}
+			-- thin upright slices instead of rotated lines: Roblox doesn't clip rotated frames in a scrolling list
+			local shades = math.max(1, math.floor(step / 3.5 + 0.5))
+			local slices = shades * 3
+			for i = 1, (points - 1) * slices do
+				lines[i] = create("Frame", { Parent = strip, BackgroundColor3 = TEXT, Visible = false, ZIndex = 2 })
+			end
+			for i = 1, (points - 1) * shades do
+				columns[i] = create("Frame", { Parent = strip, BackgroundColor3 = TEXT, Visible = false })
+				create("UIGradient", { Parent = columns[i], Rotation = 90, Transparency = NumberSequence.new(0.8, 1) })
+			end
+			redraw = function()
+				if not page.live or #history == 0 then return end
+				readout.Text = show(history[#history])
+				local first = points - #history
+				local function height(value) return 2 + (tall - 5) * (1 - math.clamp((value - low) / (high - low), 0, 1)) end
+				for i = 1, points - 1 do
+					local a, b = history[i - first], history[i + 1 - first]
+					local ya, yb = a and height(a), b and height(b)
+					local seen = ya ~= nil and yb ~= nil
+					local function curve(t) return ya + (yb - ya) * (1 - math.cos(math.pi * t)) / 2 end
+					for k = 1, slices do
+						local line = lines[(i - 1) * slices + k]
+						line.Visible = seen
+						if seen then
+							local from, to = curve((k - 1) / slices), curve(k / slices)
+							local top, bottom = math.min(from, to) - 1, math.max(from, to) + 1
+							line.Position, line.Size = at((i - 1) * step + (k - 1) * step / slices, top), at(step / slices, bottom - top)
+						end
+					end
+					for k = 1, shades do
+						local column = columns[(i - 1) * shades + k]
+						column.Visible = seen
+						if seen then
+							local top = math.max(curve((k - 1) / shades), curve(k / shades))
+							column.Position, column.Size = at((i - 1) * step + (k - 1) * step / shades, top), at(step / shades, math.max(0, tall - top))
+						end
+					end
+				end
+			end
+			redraw()
+			-- the newest point waits past the right edge and slides in
+			task.spawn(function()
+				while running and page.live and strip.Parent do
+					strip.Position = at(-step * math.clamp((os.clock() - last) / interval, 0, 1), 0)
+					task.wait()
+				end
+			end)
+		end)
+
+		function graph:Push(value)
+			value = tonumber(value)
+			if not value or value ~= value or math.abs(value) == math.huge then return end
+			table.insert(history, value)
+			if #history > points then table.remove(history, 1) end
+			last = os.clock()
+			local bottom, top = c.Min, c.Max
+			if not bottom or not top then
+				local least, most = history[1], history[1]
+				for _, one in ipairs(history) do least, most = math.min(least, one), math.max(most, one) end
+				-- a nearly flat line stays flat instead of filling the graph with noise
+				local span = math.max(most - least, math.abs(most) * 0.3, 1)
+				local middle = (least + most) / 2
+				bottom, top = bottom or middle - span * 0.6, top or middle + span * 0.6
+			end
+			if top <= bottom then top = bottom + 1 end
+			low = low and low + (bottom - low) * 0.35 or bottom
+			high = high and high + (top - high) * 0.35 or top
+			if redraw then redraw() end
+		end
+
+		if c.Get then
+			task.spawn(function()
+				while running do
+					local ok, value = pcall(c.Get)
+					if ok then graph:Push(value) end
+					task.wait(interval)
+				end
+			end)
+		end
+		return graph
+	end
+
+	-- Values: names, or tables with Title, Text and Icon. The value is the picked title.
+	function Tab:Choice(c)
+		local values, hasIcon, hasText = {}, false, false
+		for i, value in ipairs(c.Values or {}) do
+			values[i] = type(value) == "table" and value or { Title = tostring(value) }
+			hasIcon, hasText = hasIcon or values[i].Icon ~= nil, hasText or values[i].Text ~= nil
+		end
+		local tall = 42 + (hasIcon and 27 or 0) + (hasText and 16 or 0)
+		if c.Default == nil then c.Default = values[1] and values[1].Title or "" end
+		local across = #values == 4 and 2 or 3
+		local rows, top = math.ceil(#values / across), c.Title and 26 or 0
+		return add(c, top + math.max(0, rows * (tall + 8) - 8), function(element, parent, y, page)
+			if c.Title then write(parent, c.Title, 14, MEDIUM, TEXT, PAD + 5, y, w, 20) end
+			local columns = math.min(across, #values)
+			local wide = (w - 8 * (columns - 1)) / math.max(1, columns)
+			local cards = {}
+			for i, value in ipairs(values) do
+				local column, line = (i - 1) % across, math.floor((i - 1) / across)
+				local target = hit(parent, PAD + column * (wide + 8), y + top + line * (tall + 8), wide, tall, 15, 24)
+				stroke(target, 0.93)
+				local below = 11
+				local card = { target = target, title = value.Title }
+				if hasIcon then
+					if value.Icon then card.icon = icon(target, value.Icon, 19, TEXT, 13, 13) end
+					below = 38
+				end
+				card.name = write(target, value.Title, 14, MEDIUM, TEXT, 13, below, wide - 22, 19)
+				if value.Text then card.text = write(target, value.Text, 12, REGULAR, SOFT, 13, below + 18, wide - 22, 16) end
+				feel(target, function() if element.Value ~= value.Title then move(target, "BackgroundColor3", gray(24), 0.2) end end,
+					function() if element.Value ~= value.Title then move(target, "BackgroundColor3", gray(36), 0.2) end end)
+				tap(target, function() if element.Value ~= value.Title then element:Set(value.Title) end end, page)
+				cards[i] = card
+			end
+			local function paint(picked, response)
+				response = type(response) == "number" and response or 0.26
+				for _, card in ipairs(cards) do
+					local on = card.title == picked
+					move(card.target, "BackgroundColor3", gray(on and 236 or 24), response)
+					move(card.name, "TextColor3", gray(on and 16 or 245), response)
+					if card.text then move(card.text, "TextColor3", gray(on and 96 or 150), response) end
+					if card.icon then move(card.icon, "ImageColor3", gray(on and 16 or 245), response) end
+				end
+			end
+			paint(element.Value, 0.01)
+			return paint
+		end)
+	end
+
 	-- the choices open as their own page, so long lists stay easy to tap
 	function Tab:Dropdown(c)
 		local values = c.Values or {}
