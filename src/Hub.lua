@@ -58,7 +58,9 @@ local hasFiles = type(writefile) == "function" and type(readfile) == "function"
 	and type(isfile) == "function" and type(isfolder) == "function" and type(makefolder) == "function"
 local hasAssets = hasFiles and type(getcustomasset) == "function"
 
-local settings = { HidePatched = true, KeylessOnly = false, Blur = false, ToggleKey = "RightShift", MusicSource = "spotify", Volume = 1, Recent = {}, Saved = {} }
+local settings = { HidePatched = true, KeylessOnly = false, Blur = false, ToggleKey = "RightShift", MusicSource = "spotify", Volume = 1,
+	Config = "", Configs = {}, AutoLoad = false, AntiAfk = false, FpsBooster = false, AutoReconnect = false, Rejoins = {},
+	AutoExecute = false, AutoExecuteUrl = "", Recent = {}, Saved = {} }
 
 if hasFiles then
 	pcall(function()
@@ -77,6 +79,48 @@ local function saveSettings()
 	if not hasFiles then return end
 	pcall(function() writefile(FOLDER .. "/settings.json", HttpService:JSONEncode(settings)) end)
 end
+
+---------------------------------------------------------------- configs
+
+-- A config holds the switches below and every value in your own tabs.
+local Config = { fields = {}, keys = { "HidePatched", "KeylessOnly", "Blur", "Volume", "AntiAfk", "FpsBooster", "AutoReconnect" } }
+
+function Config.path(name) return FOLDER .. "/configs/" .. name .. ".json" end
+
+function Config.read(name)
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(Config.path(name))) end)
+	if not ok or type(data) ~= "table" or type(data.settings) ~= "table" or type(data.tabs) ~= "table" then return nil end
+	for _, key in ipairs(Config.keys) do
+		if type(data.settings[key]) == type(settings[key]) then settings[key] = data.settings[key] end
+	end
+	return data
+end
+
+function Config.write(name)
+	local data = { settings = {}, tabs = {} }
+	for _, key in ipairs(Config.keys) do data.settings[key] = settings[key] end
+	for key, element in pairs(Config.fields) do data.tabs[key] = element.Value end
+	local ok = hasFiles and pcall(function()
+		if not isfolder(FOLDER .. "/configs") then makefolder(FOLDER .. "/configs") end
+		writefile(Config.path(name), HttpService:JSONEncode(data))
+	end)
+	if not ok then return false end
+	if not table.find(settings.Configs, name) then table.insert(settings.Configs, name) end
+	settings.Config = name
+	saveSettings()
+	return true
+end
+
+function Config.delete(name)
+	local index = table.find(settings.Configs, name)
+	if index then table.remove(settings.Configs, index) end
+	if settings.Config == name then settings.Config = "" end
+	pcall(function() delfile(Config.path(name)) end)
+	saveSettings()
+end
+
+-- tabs are added after the hub has loaded, so their values wait here for them
+if settings.AutoLoad and settings.Config ~= "" then Config.pending = Config.read(settings.Config) end
 
 ---------------------------------------------------------------- springs
 
@@ -387,7 +431,8 @@ local ICON_NAMES = {
 	"house-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
 	"magnifier-linear", "arrow-right-linear", "heart-linear", "heart-bold",
 	"music-notes-bold", "bolt-bold", "play-bold", "pause-bold", "rewind-back-bold", "rewind-forward-bold",
-	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off", "power-heavy", "danger-triangle-bold",
+	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off", "power-heavy", "danger-triangle-bold", "trash-bin-trash-bold",
+	"alt-arrow-right-linear", "alt-arrow-left-linear",
 }
 
 local function loadIcon(name)
@@ -803,7 +848,7 @@ end
 
 local tabs = {
 	{ icon = "house-bold", name = "Home", blurb = "Frame rate, ping and what you ran last." },
-	{ icon = "user-rounded-bold", name = "Player", blurb = "Speed, jump, camera and everyone in here." },
+	{ icon = "user-rounded-bold", name = "Profile", blurb = "Configs, auto execute and helpers." },
 	{ icon = "code-square-bold", name = "Scripts", blurb = "Search ScriptBlox and run what you find." },
 	{ icon = "settings-bold", name = "Settings", blurb = "Search filters, shortcut and storage." },
 }
@@ -1827,54 +1872,169 @@ PAGES.Home = function()
 	return page
 end
 
----------------------------------------------------------------- player
+---------------------------------------------------------------- helpers
 
-local tweaks, originals = {}, {}
-local watching
+-- Anti AFK, FPS booster, auto reconnect and auto execute.
+local function buildHelpers()
+	local Helpers = {}
 
-local function humanoidOf(player)
-	local character = player.Character
-	return character and character:FindFirstChildOfClass("Humanoid")
-end
+	-- Roblox kicks after 20 idle minutes; a click in reply to its idle signal resets that
+	pcall(function()
+		local mouse = game:GetService("VirtualUser")
+		connect(LocalPlayer.Idled, function()
+			if not settings.AntiAfk then return end
+			mouse:CaptureController()
+			mouse:ClickButton2(Vector2.new())
+		end)
+	end)
 
-local function holderOf(property)
-	return property == "FieldOfView" and workspace.CurrentCamera or humanoidOf(LocalPlayer)
-end
+	-- FPS booster: every value it changes is remembered and put back
+	local changed, boosting, run = {}, false, 0
+	local arrivals
+	local EMITTERS = { "ParticleEmitter", "Trail", "Smoke", "Fire", "Sparkles" }
 
-local function readTweak(property, fallback)
-	local holder = holderOf(property)
-	return tweaks[property] or holder and holder[property] or fallback
-end
-
-local function setTweak(property, value)
-	local holder = holderOf(property)
-	tweaks[property] = value
-	if not holder then return end
-	if originals[property] == nil then originals[property] = holder[property] end
-	if property == "JumpPower" then holder.UseJumpPower = true end
-	holder[property] = value
-end
-
-local function watch(player)
-	watching = player
-	local target = humanoidOf(player or LocalPlayer)
-	if target then workspace.CurrentCamera.CameraSubject = target end
-end
-
-local function resetTweaks()
-	for property, value in pairs(originals) do
-		local holder = holderOf(property)
-		if holder then holder[property] = value end
+	local function change(object, values)
+		local old = changed[object] or {}
+		changed[object] = old
+		for property, value in pairs(values) do
+			pcall(function()
+				local current = object[property]
+				object[property] = value
+				if old[property] == nil then old[property] = current end
+			end)
+		end
 	end
-	tweaks, originals = {}, {}
-end
 
-connect(LocalPlayer.CharacterAdded, function(character)
-	character:WaitForChild("Humanoid", 10)
-	for property, value in pairs(tweaks) do setTweak(property, value) end
+	local function lighten(object)
+		if changed[object] then return end
+		if object:IsA("Terrain") then
+			change(object, { WaterWaveSize = 0, WaterWaveSpeed = 0, WaterReflectance = 0 })
+		elseif object:IsA("BasePart") then
+			change(object, { Material = Enum.Material.SmoothPlastic, Reflectance = 0, CastShadow = false })
+		elseif object:IsA("Decal") then
+			local model = object:FindFirstAncestorOfClass("Model")
+			if not (model and model:FindFirstChildOfClass("Humanoid")) then change(object, { Transparency = 1 }) end
+		elseif object:IsA("PostEffect") then
+			if object.Name ~= "IsnowHubBlur" then change(object, { Enabled = false }) end
+		else
+			for _, class in ipairs(EMITTERS) do
+				if object:IsA(class) then return change(object, { Enabled = false }) end
+			end
+		end
+	end
+
+	local function boost(on)
+		if boosting == on then return end
+		boosting, run = on, run + 1
+		local own = run
+		if arrivals then arrivals:Disconnect() end
+		arrivals = nil
+		task.spawn(function()
+			if on then
+				change(Lighting, { GlobalShadows = false })
+				for _, object in ipairs(Lighting:GetDescendants()) do lighten(object) end
+				arrivals = workspace.DescendantAdded:Connect(function(object)
+					task.defer(function() if boosting and own == run then lighten(object) end end)
+				end)
+				for i, object in ipairs(workspace:GetDescendants()) do
+					lighten(object)
+					if i % 500 == 0 then
+						task.wait()
+						if own ~= run then return end
+					end
+				end
+			else
+				for object, values in pairs(changed) do
+					for property, value in pairs(values) do pcall(function() object[property] = value end) end
+				end
+				changed = {}
+			end
+		end)
+	end
+
+	-- Auto reconnect: the same server first, then any server of this game
+	local reconnecting = false
+	local function reconnect()
+		if reconnecting or not settings.AutoReconnect then return end
+		local recent = {}
+		for _, stamp in ipairs(settings.Rejoins) do
+			if os.time() - stamp < 180 then table.insert(recent, stamp) end
+		end
+		-- being thrown out again and again means the game doesn't want us in
+		if #recent >= 4 then return end
+		reconnecting = true
+		table.insert(recent, os.time())
+		settings.Rejoins = recent
+		saveSettings()
+		task.spawn(function()
+			task.wait(2)
+			for attempt = 1, 6 do
+				if not running or not settings.AutoReconnect then break end
+				pcall(function()
+					if attempt <= 2 and #Players:GetPlayers() > 1 then
+						TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+					else
+						TeleportService:Teleport(game.PlaceId, LocalPlayer)
+					end
+				end)
+				task.wait(10)
+			end
+			reconnecting = false
+		end)
+	end
+
+	task.spawn(function()
+		local ok = pcall(function()
+			local overlay = game:GetService("CoreGui"):WaitForChild("RobloxPromptGui", 10):WaitForChild("promptOverlay", 10)
+			local function look(prompt)
+				if prompt.Name ~= "ErrorPrompt" then return end
+				task.wait(0.2)
+				local title = ""
+				pcall(function() title = prompt.TitleFrame.ErrorTitle.Text end)
+				-- a failed teleport shows the same window, but the game goes on behind it
+				if running and not string.find(title, "Teleport", 1, true) then reconnect() end
+			end
+			if not running then return end
+			connect(overlay.ChildAdded, look)
+			for _, prompt in ipairs(overlay:GetChildren()) do task.spawn(look, prompt) end
+		end)
+		if not ok and running then pcall(function() connect(GuiService.ErrorMessageChanged, reconnect) end) end
+	end)
+
+	-- Auto execute: queued as the teleport begins, so rejoins, server hops and
+	-- the game's own teleports all count. The queued code checks the switch again.
+	local queue = type(queue_on_teleport) == "function" and queue_on_teleport
+		or type(queueonteleport) == "function" and queueonteleport
+		or type(syn) == "table" and syn.queue_on_teleport
+		or type(fluxus) == "table" and fluxus.queue_on_teleport or nil
+	Helpers.canQueue = type(queue) == "function"
+	local queued = false
+	pcall(function()
+		connect(LocalPlayer.OnTeleport, function(state)
+			if queued or not Helpers.canQueue or not settings.AutoExecute or settings.AutoExecuteUrl == "" or state.Name == "Failed" then return end
+			queued = pcall(queue, string.format([[
+local url = %q
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(1)
+pcall(function()
+	local saved = game:GetService("HttpService"):JSONDecode(readfile(%q))
+	url = saved.AutoExecute and saved.AutoExecuteUrl or ""
 end)
+if url ~= "" then loadstring(game:HttpGet(url))() end
+]], settings.AutoExecuteUrl, FOLDER .. "/settings.json"))
+		end)
+	end)
 
--- the whole bar is the slider, so it is easy to grab on a phone
+	-- takes a link, or a whole loadstring line with one in it
+	function Helpers.link(text) return string.match(text, "https?://[^%s\"'%)%]]+") end
+
+	function Helpers.apply() boost(settings.FpsBooster) end
+	function Helpers.stop() boost(false) end
+	return Helpers
+end
+local Helpers = buildHelpers()
+Helpers.apply()
+
 local function slider(parent, y, title, low, high, step, get, set, guard, scroller)
 	local w = WIDTH - PAD * 2
 	local track = create("TextButton", {
@@ -1911,111 +2071,204 @@ local function slider(parent, y, title, low, high, step, get, set, guard, scroll
 	return function() show(get(), 0.4) end
 end
 
-local function playerHeader(page, active)
-	local portrait = create("ImageLabel", {
-		Parent = page.root, BackgroundColor3 = gray(34), Position = at(PAD + 2, PAD), Size = at(44, 44), Image = avatar.Image,
-	})
-	round(portrait, 22)
-	write(page.root, LocalPlayer.DisplayName, 17, BOLD, TEXT, 74, 17, 180, 22)
-	write(page.root, "@" .. LocalPlayer.Name, 13, REGULAR, MUTED, 74, 38, 180, 18)
-	local bar = box(page.root, WIDTH - PAD - 152, PAD + 5, 152, 34, 17, 22)
-	for i, name in ipairs({ "You", "Server" }) do
-		local on = name == active
-		local side = hit(bar, 3 + (i - 1) * 73, 3, 73, 28, 14, 62, on and 0 or 1)
-		if on then ramp(side, 255, 170) end
-		write(side, name, 13, MEDIUM, on and TEXT or SOFT, 0, 0, 73, 27, { TextXAlignment = Enum.TextXAlignment.Center })
-		tap(side, function()
-			if not on then showPage(PAGES[name == "You" and "Player" or "Server"](), 0, 0) end
-		end, page)
-	end
+---------------------------------------------------------------- rows
+
+local function settingText(page, parent, y, title, hint)
+	write(parent, title, 14, MEDIUM, TEXT, PAD + 5, y + 3, 300, 19)
+	return write(parent, hint, 12, REGULAR, MUTED, PAD + 5, y + 20, 330, 16)
 end
 
-PAGES.Player = function()
-	local page = newPage(270)
-	playerHeader(page, "You")
-	local function tweak(y, title, property, low, high, fallback)
-		return slider(page.root, y, title, low, high, 1, function() return math.floor(readTweak(property, fallback) + 0.5) end,
-			function(value) setTweak(property, value) end, page)
+-- `changed` runs after the switch flips; `allow` can refuse it and say why
+local function settingToggle(page, parent, y, key, title, hint, changed, allow)
+	local below = settingText(page, parent, y, title, hint)
+	local track = hit(parent, WIDTH - PAD - 42, y + 8, 38, 22, 11, 44)
+	local knob = box(track, 3, 3, 16, 16, 8, 170)
+	local function paint(response)
+		local on = settings[key]
+		move(track, "BackgroundColor3", gray(on and 236 or 44), response)
+		move(knob, "Position", at(on and 19 or 3, 3), response * 1.3, 0.75)
+		move(knob, "BackgroundColor3", gray(on and 16 or 170), response)
 	end
-	local refresh = {
-		tweak(74, "Walk speed", "WalkSpeed", 0, 200, 16),
-		tweak(122, "Jump power", "JumpPower", 0, 300, 50),
-		tweak(170, "Field of view", "FieldOfView", 40, 120, 70),
-	}
-	local half = (WIDTH - PAD * 2 - 8) / 2
-	textButton(page.root, "Reset", PAD, 220, half, false, function()
-		resetTweaks()
-		for _, update in ipairs(refresh) do update() end
+	paint(0.01)
+	tap(track, function()
+		local problem = allow and not settings[key] and allow()
+		if problem then
+			below.Text = problem
+			later(2.6, function() if below.Parent then below.Text = hint end end)
+			return
+		end
+		settings[key] = not settings[key]
+		saveSettings()
+		paint(0.24)
+		if changed then changed() end
 	end, page)
-	textButton(page.root, "Rejoin server", PAD + half + 8, 220, half, false, function()
-		closeCard()
-		say("Rejoining", 4, true)
-		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer) end)
-	end, page)
-	return page
+	return paint
 end
 
-PAGES.Server = function()
-	local page = newPage(270)
-	playerHeader(page, "Server")
-	local list = create("ScrollingFrame", {
-		Parent = page.root, BackgroundTransparency = 1, Position = at(0, 72), Size = at(WIDTH, 190),
-		CanvasSize = at(0, 0), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
-	})
-	local rows, shown = nil, ""
+---------------------------------------------------------------- profile
 
-	local function draw(others)
-		if rows then rows:Destroy() end
-		rows = create("Frame", { Parent = list, BackgroundTransparency = 1, Size = at(WIDTH, 1) })
-		if #others == 0 then
-			write(rows, "You're the only one here.", 14, REGULAR, SOFT, PAD, 74, WIDTH - PAD * 2, 20, {
-				TextXAlignment = Enum.TextXAlignment.Center,
-			})
+local function buildProfile()
+	local w = WIDTH - PAD * 2
+
+	-- everything a config can change, brought up to date
+	local function refresh(data)
+		saveSettings()
+		Helpers.apply()
+		setBlur(card.open)
+		if scriptsPage then scriptsPage.refresh() end
+		if island.volume then island.volume() end
+		for key, value in pairs(data.tabs) do
+			local element = Config.fields[key]
+			if element and type(value) == type(element.Value) then element:Set(value) end
 		end
-		for i, player in ipairs(others) do
-			local row = create("Frame", {
-				Parent = reveal(rows, math.min(i, 6) * 0.035, 8), BackgroundTransparency = 1,
-				Position = at(PAD, (i - 1) * 46), Size = at(WIDTH - PAD * 2, 46),
-			})
-			local face = create("ImageLabel", {
-				Parent = row, BackgroundColor3 = gray(34), Position = at(2, 6), Size = at(34, 34),
-				Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150",
-			})
-			round(face, 17)
-			write(row, player.DisplayName, 14, MEDIUM, TEXT, 46, 5, 190, 19)
-			write(row, "@" .. player.Name, 12, REGULAR, MUTED, 46, 23, 190, 16)
-			local view
-			view = textButton(row, watching == player and "Stop" or "Watch", WIDTH - PAD * 2 - 72 - 78, 6, 72, false, function()
-				watch(watching ~= player and player or nil)
-				shown = ""
-				page.tick()
-			end, page)
-			textButton(row, "Go to", WIDTH - PAD * 2 - 72, 6, 72, false, function()
-				local mine = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-				local theirs = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-				if mine and theirs then mine.CFrame = theirs.CFrame * CFrame.new(0, 0, 4) end
-			end, page)
-		end
-		list.CanvasSize = at(0, #others * 46 + 6)
 	end
 
-	page.tick = function()
-		local others, key = {}, watching and watching.Name or ""
-		for _, player in ipairs(Players:GetPlayers()) do
-			if player ~= LocalPlayer then
-				table.insert(others, player)
-				key = key .. "/" .. player.Name
+	function Config.load(name)
+		local data = Config.read(name)
+		if not data then return false end
+		settings.Config = name
+		refresh(data)
+		return true
+	end
+
+	local function field(page, parent, y, text, placeholder, width)
+		local frame = box(parent, PAD, y, width, 38, 15, 24)
+		local rim = stroke(frame, 0.93)
+		local input = create("TextBox", {
+			Parent = frame, BackgroundTransparency = 1, Position = at(15, 0), Size = at(width - 30, 37), Font = REGULAR, TextSize = 14,
+			TextColor3 = TEXT, PlaceholderText = placeholder, PlaceholderColor3 = MUTED, Text = text, ClearTextOnFocus = false,
+			ClipsDescendants = true, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		})
+		input.Focused:Connect(function() fadeBase(rim, "Transparency", 0.75) end)
+		input.FocusLost:Connect(function() fadeBase(rim, "Transparency", 0.93) end)
+		return input
+	end
+
+	local function configPage(note)
+		local names = settings.Configs
+		local height = math.min(118 + math.max(1, #names) * 48 + PAD - 6, 400, maxCard())
+		local page = newPage(height)
+		local back = hit(page.root, PAD, 13, 32, 32, 16, 30)
+		icon(back, "alt-arrow-left-linear", 16, TEXT, 7, 8)
+		feel(back, function() move(back, "BackgroundColor3", gray(30), 0.2) end, function() move(back, "BackgroundColor3", gray(50), 0.2) end)
+		tap(back, function() showPage(PAGES.Profile(), -34, 0) end, page)
+		write(page.root, "Configs", 18, BOLD, TEXT, PAD + 44, 17, 160, 24)
+		local status = write(page.root, note or "", 13, REGULAR, SOFT, WIDTH - PAD - 205, 18, 200, 22, { TextXAlignment = Enum.TextXAlignment.Right })
+
+		local current = settings.Config
+		local input = field(page, page.root, 58, "", current ~= "" and "Save to " .. current .. ", or a new name" or "Name your config", w - 84)
+		textButton(page.root, "Save", WIDTH - PAD - 76, 60, 76, true, function()
+			local name = string.sub(clean(string.gsub(input.Text, "[^%w _%-]", "")), 1, 24)
+			if name == "" then name = settings.Config end
+			if name == "" then
+				status.Text = "Type a name first"
+			elseif Config.write(name) then
+				showPage(configPage("Saved " .. name), 0, 0)
+			else
+				status.Text = "This executor can't save files"
 			end
+		end, page)
+
+		local list = create("ScrollingFrame", {
+			Parent = page.root, BackgroundTransparency = 1, Position = at(0, 108), Size = at(WIDTH, height - 116),
+			CanvasSize = at(0, #names * 48 + 4), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+		})
+		if #names == 0 then
+			write(list, "No configs yet. Save one to keep how everything is set.", 14, REGULAR, SOFT, PAD + 5, 8, w, 20)
 		end
-		key = key .. #others
-		if key ~= shown then
-			shown = key
-			draw(others)
+		for i, name in ipairs(names) do
+			local on = name == current
+			local parent = note and list or reveal(list, math.min(i, 8) * 0.03, 10)
+			local target = hit(parent, PAD, 2 + (i - 1) * 48, w - 50, 42, 15, on and 46 or 24)
+			feel(target, function() move(target, "BackgroundColor3", gray(on and 46 or 24), 0.2) end,
+				function() move(target, "BackgroundColor3", gray(on and 56 or 34), 0.2) end, 0.985)
+			write(target, name, 14, MEDIUM, TEXT, 15, 0, w - 170, 41)
+			write(target, on and "In use" or "Load", 13, REGULAR, on and TEXT or SOFT, w - 145, 0, 80, 41, { TextXAlignment = Enum.TextXAlignment.Right })
+			tap(target, function()
+				local ok = Config.load(name)
+				showPage(configPage(ok and "Loaded " .. name or "Couldn't read " .. name), 0, 0)
+			end, page)
+			local bin = hit(parent, WIDTH - PAD - 42, 2 + (i - 1) * 48, 42, 42, 15, 24)
+			local lid = icon(bin, "trash-bin-trash-bold", 17, gray(150), 12.5, 12.5)
+			feel(bin, function() move(bin, "BackgroundColor3", gray(24), 0.2) end, function() move(bin, "BackgroundColor3", gray(38), 0.2) end)
+			local sure = false
+			tap(bin, function()
+				if sure then
+					Config.delete(name)
+					return showPage(configPage("Deleted " .. name), 0, 0)
+				end
+				sure = true
+				status.Text = "Tap again to delete " .. name
+				move(lid, "ImageColor3", WARN, 0.2)
+				later(2.5, function()
+					if not page.live then return end
+					sure = false
+					status.Text = ""
+					move(lid, "ImageColor3", gray(150), 0.2)
+				end)
+			end, page)
 		end
+		return page
 	end
-	page.tick()
-	return page
+
+	local offset = 0
+	PAGES.Profile = function()
+		local total = 72 + 310 + 6
+		local height = math.min(total + PAD - 4, 400, maxCard())
+		local page = newPage(height)
+		local portrait = create("ImageLabel", {
+			Parent = page.root, BackgroundColor3 = gray(34), Position = at(PAD + 2, PAD), Size = at(44, 44), Image = avatar.Image,
+		})
+		round(portrait, 22)
+		write(page.root, LocalPlayer.DisplayName, 17, BOLD, TEXT, 74, 17, 250, 22)
+		write(page.root, "@" .. LocalPlayer.Name, 13, REGULAR, MUTED, 74, 38, 250, 18)
+
+		local list = create("ScrollingFrame", {
+			Parent = page.root, BackgroundTransparency = 1, Position = at(0, 72), Size = at(WIDTH, height - 80),
+			CanvasSize = at(0, total - 72 + 4), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+		})
+		list.CanvasPosition = Vector2.new(0, offset)
+		list:GetPropertyChangedSignal("CanvasPosition"):Connect(function() offset = list.CanvasPosition.Y end)
+
+		local open = hit(list, PAD, 2, w, 42, 15, 24)
+		stroke(open, 0.93)
+		write(open, "Config", 14, MEDIUM, TEXT, 15, 0, 150, 41)
+		write(open, settings.Config ~= "" and settings.Config or "None", 14, REGULAR, SOFT, w - 236, 0, 200, 41, { TextXAlignment = Enum.TextXAlignment.Right })
+		icon(open, "alt-arrow-right-linear", 14, MUTED, w - 28, 14)
+		feel(open, function() move(open, "BackgroundColor3", gray(24), 0.2) end, function() move(open, "BackgroundColor3", gray(34), 0.2) end, 0.985)
+		tap(open, function() showPage(configPage(), 34, 0) end, page)
+
+		settingToggle(page, list, 50, "AutoLoad", "Auto load", "Load this config each time the hub starts.", nil, function()
+			return settings.Config == "" and "Save or pick a config first."
+		end)
+		settingToggle(page, list, 94, "AntiAfk", "Anti AFK", "Keeps you from being kicked for standing still.")
+		settingToggle(page, list, 138, "FpsBooster", "FPS booster", "Plain materials, no shadows or effects. Turning it off undoes it.", Helpers.apply)
+		settingToggle(page, list, 182, "AutoReconnect", "Auto reconnect", "Rejoins by itself when you get disconnected.")
+		local link
+		settingToggle(page, list, 226, "AutoExecute", "Auto execute", "Runs the script below after a rejoin or server hop.", nil, function()
+			if not Helpers.canQueue then return "This executor can't run scripts after a teleport." end
+			if settings.AutoExecuteUrl == "" then
+				settings.AutoExecuteUrl = REPO .. "ui-library/src/Hub.lua"
+				link.Text = settings.AutoExecuteUrl
+			end
+		end)
+		link = field(page, list, 272, settings.AutoExecuteUrl, "Paste a script link or loadstring", w)
+		link.FocusLost:Connect(function()
+			local found = Helpers.link(link.Text)
+			if found then
+				settings.AutoExecuteUrl = found
+			elseif clean(link.Text) == "" then
+				settings.AutoExecuteUrl, settings.AutoExecute = "", false
+				saveSettings()
+				return page.live and showPage(PAGES.Profile(), 0, 0)
+			end
+			link.Text = settings.AutoExecuteUrl
+			saveSettings()
+		end)
+		return page
+	end
 end
+buildProfile()
 
 ---------------------------------------------------------------- settings
 
@@ -2024,38 +2277,15 @@ local capturing
 
 PAGES.Settings = function()
 	local page = newPage(16 + 4 * 42 + 12 + 34 + PAD)
-	local function row(i, title, hint)
-		local y = 12 + (i - 1) * 42
-		write(page.root, title, 14, MEDIUM, TEXT, PAD + 5, y + 3, 300, 19)
-		write(page.root, hint, 12, REGULAR, MUTED, PAD + 5, y + 20, 320, 16)
-		return y
-	end
-	local function toggle(i, key, title, hint, changed)
-		local y = row(i, title, hint)
-		local track = hit(page.root, WIDTH - PAD - 42, y + 8, 38, 22, 11, 44)
-		local knob = box(track, 3, 3, 16, 16, 8, 170)
-		local function paint(response)
-			local on = settings[key]
-			move(track, "BackgroundColor3", gray(on and 236 or 44), response)
-			move(knob, "Position", at(on and 19 or 3, 3), response * 1.3, 0.75)
-			move(knob, "BackgroundColor3", gray(on and 16 or 170), response)
-		end
-		paint(0.01)
-		tap(track, function()
-			settings[key] = not settings[key]
-			saveSettings()
-			paint(0.24)
-			if changed then changed() end
-		end, page)
-	end
 	local function refilter()
 		if scriptsPage then scriptsPage.refresh() end
 	end
-	toggle(1, "HidePatched", "Hide patched scripts", "Leave out scripts marked as broken.", refilter)
-	toggle(2, "KeylessOnly", "Keyless only", "Leave out scripts behind a key system.", refilter)
-	toggle(3, "Blur", "Blur the game", "Soften the background while a tab is open.", function() setBlur(true) end)
+	settingToggle(page, page.root, 12, "HidePatched", "Hide patched scripts", "Leave out scripts marked as broken.", refilter)
+	settingToggle(page, page.root, 54, "KeylessOnly", "Keyless only", "Leave out scripts behind a key system.", refilter)
+	settingToggle(page, page.root, 96, "Blur", "Blur the game", "Soften the background while a tab is open.", function() setBlur(true) end)
 
-	local y = row(4, "Shortcut", "Hides or shows everything. Tapping the island works too.")
+	local y = 138
+	settingText(page, page.root, y, "Shortcut", "Hides or shows everything. Tapping the island works too.")
 	local key = hit(page.root, WIDTH - PAD - 96, y + 5, 92, 27, 13.5, 36)
 	stroke(key, 0.9)
 	local keyText = write(key, settings.ToggleKey, 12, MEDIUM, TEXT, 0, 0, 92, 26, { TextXAlignment = Enum.TextXAlignment.Center })
@@ -2098,8 +2328,7 @@ unload = function()
 		running = false
 		for _, connection in ipairs(connections) do connection:Disconnect() end
 		if blur then blur:Destroy() end
-		resetTweaks()
-		if watching then watch(nil) end
+		Helpers.stop()
 		gui:Destroy()
 	end
 	later(0.12, function()
@@ -3324,6 +3553,11 @@ local function buildIsland()
 		shrink()
 	end)
 
+	function island.volume()
+		move(sound, "Volume", settings.Volume, 0.3)
+		paintControls()
+	end
+
 	function island.signOut()
 		Spotify.signOut()
 		if source ~= "spotify" then return end
@@ -3380,6 +3614,16 @@ local function addTab(config)
 		end
 		if c.Flag then Hub.Flags[c.Flag] = c.Default end
 		table.insert(elements, element)
+		if c.Default ~= nil then
+			local key = c.Flag or tab.name .. "/" .. tostring(c.Title)
+			Config.fields[key] = element
+			local saved = Config.pending and Config.pending.tabs[key]
+			if saved ~= nil and type(saved) == type(c.Default) then
+				element.Value = saved
+				if c.Flag then Hub.Flags[c.Flag] = saved end
+				task.defer(function() if running then element:Set(saved) end end)
+			end
+		end
 		return element
 	end
 
@@ -3502,6 +3746,8 @@ function Hub:Tab(config) return addTab(config or {}) end
 function Hub:Notify(text, seconds) say(tostring(text), seconds or 2.4) end
 function Hub:Toggle() island.toggle() end
 function Hub:SpotifySignOut() island.signOut() end
+function Hub:SaveConfig(name) return Config.write(tostring(name)) end
+function Hub:LoadConfig(name) return Config.load(tostring(name)) end
 function Hub:Unload() unload() end
 env.IsnowHub = Hub
 
