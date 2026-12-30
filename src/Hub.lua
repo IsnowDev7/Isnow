@@ -2506,10 +2506,14 @@ local function buildIsland()
 	local powerLayer = newLayer(layer, 1)
 	local power = create("TextButton", {
 		Parent = sub, Layer = powerLayer, BackgroundTransparency = 1, AutoButtonColor = false, Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 2,
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 	})
-	local powerFill = create("Frame", { Parent = power, BackgroundColor3 = RED, Size = UDim2.fromScale(1, 1) })
+	local powerFill = create("Frame", { Parent = sub, Layer = powerLayer, BackgroundColor3 = RED, Size = UDim2.fromScale(1, 1) })
 	round(powerFill, 19)
-	icon(powerFill, "power-heavy", 20, gray(255), 19, 19, { AnchorPoint = Vector2.new(0.5, 0.5) })
+	setBase(powerFill, "BackgroundTransparency", 1)
+	icon(power, "power-heavy", 20, gray(255), 19, 19, { AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = 2 })
+	-- black until it is touched, then red for as long as the finger or mouse is on it
+	local function heat(on) fadeBase(powerFill, "BackgroundTransparency", on and 0 or 1, on and 0.12 or 0.35) end
 
 	-- the unload dialog darkens the game behind it; tapping there means no
 	local dimLayer = newLayer(base, 0)
@@ -2645,9 +2649,9 @@ local function buildIsland()
 	-- unload dialog
 	local confirm = group("confirm", 340)
 	icon(confirm, "danger-triangle-bold", 32, YELLOW, 24, 20)
-	write(confirm, "Unload Isnow?", 20, FONT, TEXT, 70, 23, 246, 26, RIGHT)
+	write(confirm, "Unload Isnow?", 20, FONT, TEXT, 60, 23, 220, 26, { TextXAlignment = Enum.TextXAlignment.Center })
 	write(confirm, "This closes the hub and stops your music. Run the script again to bring it back.", 13, FONT, gray(172), 24, 63, 292, 40, {
-		TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
+		TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextXAlignment = Enum.TextXAlignment.Center,
 	})
 	local function answer(text, x, shade, color, callback)
 		local target = hit(confirm, x, 118, 142, 40, 20, 255)
@@ -2710,8 +2714,16 @@ local function buildIsland()
 	local function shrink() setMode(small()) end
 
 	function island.askUnload()
+		heat(false)
 		setMode("confirm")
 	end
+	feel(power, function() heat(false) end, function() heat(true) end, 0.84)
+	power.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then heat(true) end
+	end)
+	power.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch then heat(false) end
+	end)
 	tap(power, function() island.askUnload() end)
 	tap(dim, function() if mode == "confirm" then shrink() end end)
 	answer("No", 24, gray(38), TEXT, function() shrink() end)

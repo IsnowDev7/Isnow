@@ -16,7 +16,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/
 - **Home:** frame rate, ping, players and the scripts you ran last.
 - **Settings:** hide patched scripts, keyless only, background blur, shortcut, storage and unload.
 - **Island:** the pill at the top. Tap it to hide the window and the dock, tap again to bring them back.
-  Hold it for the music player: your own files, or Spotify. The red button beside it unloads the hub.
+  Hold it for the music player: your own files, or Spotify. The power button beside it unloads the hub, after asking.
 
 ### Your music
 
