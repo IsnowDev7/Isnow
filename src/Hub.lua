@@ -387,7 +387,7 @@ local ICON_NAMES = {
 	"house-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
 	"magnifier-linear", "arrow-right-linear", "heart-linear", "heart-bold",
 	"music-notes-bold", "bolt-bold", "play-bold", "pause-bold", "rewind-back-bold", "rewind-forward-bold",
-	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off", "power-bold",
+	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off", "power-heavy", "danger-triangle-bold",
 }
 
 local function loadIcon(name)
@@ -2081,7 +2081,7 @@ PAGES.Settings = function()
 		clear.Text = ok and "Cleared" or "Not supported here"
 		later(1.4, function() if clear.Parent then clear.Text = "Clear saved images" end end)
 	end, page)
-	textButton(page.root, "Unload hub", PAD + half + 8, top, half, false, function() unload() end, page)
+	textButton(page.root, "Unload hub", PAD + half + 8, top, half, false, function() island.askUnload() end, page)
 	return page
 end
 
@@ -2462,10 +2462,10 @@ local function buildIsland()
 	local Spotify, Music = buildSpotify(), buildMusic()
 	local FONT = Font.new("rbxassetid://12187365364", Enum.FontWeight.Medium) -- Inter
 	local HEIGHT, BIG = 38, 410
-	local SIZES = { rest = { 150, HEIGHT, 19 }, music = { 190, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 }, library = { BIG, 200, 34 } }
-	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 }, library = { 8, 6, 26, 8 } }
+	local SIZES = { rest = { 150, HEIGHT, 19 }, music = { 190, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 }, library = { BIG, 200, 34 }, confirm = { 340, 178, 38 } }
+	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 }, library = { 8, 6, 26, 8 }, confirm = { 8, 6, 26, 8 } }
 	-- your own files have no cover, only a plain note
-	local NOTES = { rest = { 14, 9.5, 19, 0 }, music = { 14, 9.5, 19, 0 }, player = { 26, 32, 30, 0 }, connect = { 14, 9.5, 19, 0 }, library = { 14, 9.5, 19, 0 } }
+	local NOTES = { rest = { 14, 9.5, 19, 0 }, music = { 14, 9.5, 19, 0 }, player = { 26, 32, 30, 0 }, connect = { 14, 9.5, 19, 0 }, library = { 14, 9.5, 19, 0 }, confirm = { 14, 9.5, 19, 0 } }
 	local RIGHT = { TextXAlignment = Enum.TextXAlignment.Right }
 	local YELLOW = Color3.fromRGB(255, 204, 0)
 
@@ -2500,15 +2500,23 @@ local function buildIsland()
 	-- small second pill, always beside the island: the unload button, or a notice
 	local subLayer = newLayer(layer, 0)
 	setBase(sub, "BackgroundTransparency", 0)
-	local bolt = icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = newLayer(subLayer, 1) })
+	icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = subLayer })
 	local subText = write(sub, "", 13, FONT, YELLOW, 35, 0, 200, HEIGHT - 1, { Layer = subLayer })
-	local RED = Color3.fromRGB(255, 96, 96)
+	local RED = Color3.fromRGB(232, 58, 58)
 	local powerLayer = newLayer(layer, 1)
 	local power = create("TextButton", {
 		Parent = sub, Layer = powerLayer, BackgroundTransparency = 1, AutoButtonColor = false, Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 2,
 	})
-	icon(power, "power-bold", 17, RED, 19, 18.5, { AnchorPoint = Vector2.new(0.5, 0.5) })
-	local asking = false -- beside the small island it takes a second tap, since that spot is easy to brush
+	local powerFill = create("Frame", { Parent = power, BackgroundColor3 = RED, Size = UDim2.fromScale(1, 1) })
+	round(powerFill, 19)
+	icon(powerFill, "power-heavy", 20, gray(255), 19, 19, { AnchorPoint = Vector2.new(0.5, 0.5) })
+
+	-- the unload dialog darkens the game behind it; tapping there means no
+	local dimLayer = newLayer(base, 0)
+	local dim = create("TextButton", {
+		Parent = gui, Layer = dimLayer, BackgroundColor3 = gray(0), BackgroundTransparency = 0.45, AutoButtonColor = false, Text = "",
+		Size = UDim2.fromScale(1, 1), Visible = false, ZIndex = 4,
+	})
 
 	-- the cover, blurred, lights the player from behind
 	local glowLayer = newLayer(layer, 0)
@@ -2634,6 +2642,21 @@ local function buildIsland()
 		end
 	end
 
+	-- unload dialog
+	local confirm = group("confirm", 340)
+	icon(confirm, "danger-triangle-bold", 32, YELLOW, 24, 20)
+	write(confirm, "Unload Isnow?", 20, FONT, TEXT, 70, 23, 246, 26, RIGHT)
+	write(confirm, "This closes the hub and stops your music. Run the script again to bring it back.", 13, FONT, gray(172), 24, 63, 292, 40, {
+		TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
+	})
+	local function answer(text, x, shade, color, callback)
+		local target = hit(confirm, x, 118, 142, 40, 20, 255)
+		target.BackgroundColor3 = shade
+		write(target, text, 14, FONT, color, 0, 0, 142, 39, { TextXAlignment = Enum.TextXAlignment.Center })
+		feel(target, function() end, function() end, 0.94)
+		tap(target, callback)
+	end
+
 	------------------------------------------------------------ shape
 
 	local rect, place = { HEIGHT, HEIGHT, 19 }, { WIDTH / 2, WIDTH / 2, HEIGHT }
@@ -2644,25 +2667,25 @@ local function buildIsland()
 
 	local function arrange(response, damping)
 		local size = SIZES[mode]
-		if isBig() then asking = false end
-		local text = not isBig() and (noticeText or asking and "Unload?") or nil
+		local text = not isBig() and noticeText or nil
 		local subWidth = HEIGHT
 		if text then
 			subText.Text = text
 			subWidth = math.min(math.ceil(measure(text, 13, BOLD) * 1.12) + 50, WIDTH - 6 - size[1])
 			subText.Size = at(subWidth - 47, HEIGHT - 1)
-			subText.TextColor3 = noticeText and YELLOW or RED
-			layerOf[bolt]:set(noticeText and 1 or 0)
 		end
-		local center = WIDTH / 2 - (subWidth + 6) / 2
+		local alone = mode == "confirm" -- the dialog has its own buttons
+		local center = WIDTH / 2 - (alone and 0 or (subWidth + 6) / 2)
 		subLayer:fade(text and 1 or 0, text and 0.36 or 0.14)
-		powerLayer:fade(text and noticeText and 0 or 1, 0.24)
+		powerLayer:fade((text or alone) and 0 or 1, 0.24)
+		power.Visible = not (text or alone)
+		fadeBase(sub, "BackgroundTransparency", alone and 1 or 0, 0.2)
 		drive(body, "rect", { size[1], size[2], size[3] }, function(p)
 			rect = { p[1], p[2], p[3] }
 			body.Size = at(p[1], p[2])
 			for _, corner in ipairs(corners) do corner.CornerRadius = UDim.new(0, math.max(0, p[3])) end
 		end, { from = rect, response = response or 0.46, damping = damping or 0.74, epsilon = 0.05 })
-		drive(body, "place", { center, center + size[1] / 2 + 6, subWidth }, function(p)
+		drive(body, "place", { center, alone and center + size[1] / 2 - HEIGHT or center + size[1] / 2 + 6, subWidth }, function(p)
 			place = { p[1], p[2], p[3] }
 			body.Position = at(p[1], 0)
 			sub.Position, sub.Size = at(p[2], 0), at(p[3], HEIGHT)
@@ -2679,21 +2702,20 @@ local function buildIsland()
 		coverLayer:fade((name == "music" or name == "player") and 1 or 0, 0.26)
 		glowLayer:fade(name == "player" and 1 or 0, name == "player" and 0.6 or 0.2)
 		if name ~= "connect" then field:ReleaseFocus() end
+		local asks = name == "confirm"
+		if asks then dim.Visible = true end
+		dimLayer:fade(asks and 1 or 0, asks and 0.4 or 0.26, function() if mode ~= "confirm" then dim.Visible = false end end)
 		arrange(grew and 0.5 or 0.4, grew and 0.72 or 0.8)
 	end
 	local function shrink() setMode(small()) end
 
-	tap(power, function()
-		if not isBig() and noticeText then return end
-		if isBig() or asking then return unload() end
-		asking = true
-		arrange()
-		later(2.5, function()
-			if not asking then return end
-			asking = false
-			arrange()
-		end)
-	end)
+	function island.askUnload()
+		setMode("confirm")
+	end
+	tap(power, function() island.askUnload() end)
+	tap(dim, function() if mode == "confirm" then shrink() end end)
+	answer("No", 24, gray(38), TEXT, function() shrink() end)
+	answer("Yes, unload", 174, RED, gray(255), function() unload() end)
 
 	function island.notice(text, seconds)
 		noticeToken = noticeToken + 1
@@ -2726,6 +2748,7 @@ local function buildIsland()
 
 	function island.leave()
 		island.hush()
+		dimLayer:fade(0, 0.3)
 		mode = small()
 		drive(body, "rect", { HEIGHT, HEIGHT, 19 }, function(p) body.Size = at(p[1], p[2]) end, { from = rect, response = 0.3, epsilon = 0.05 })
 		move(frame, "Position", UDim2.new(0.5, 0, 0, -90), 0.45)
@@ -3269,6 +3292,8 @@ local function buildIsland()
 	tap(touch, function()
 		if held then
 			held = false
+		elseif mode == "confirm" then
+			return
 		elseif mode == "connect" or mode == "library" then
 			shrink()
 		elseif mode == "player" then
