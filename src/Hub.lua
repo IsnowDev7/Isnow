@@ -386,6 +386,9 @@ local function loadIcon(name)
 			local data = httpGet(address .. name .. ".png")
 			if data and imageKind(data) then return data end
 		end
+		-- any other Solar icon, by its name on icones.js.org
+		return httpGet("https://wsrv.nl/?w=96&h=96&output=png&url=" .. HttpService:UrlEncode(
+			"https://api.iconify.design/solar/" .. name .. ".svg?color=white&width=96&height=96"))
 	end) or ""
 	for _, image in ipairs(iconUsers[name] or {}) do image.Image = icons[name] end
 	iconUsers[name] = nil
@@ -399,8 +402,10 @@ local function icon(parent, name, size, color, x, y, extra)
 	for key, value in pairs(extra or {}) do props[key] = value end
 	local image = create("ImageLabel", props)
 	if not icons[name] then
-		iconUsers[name] = iconUsers[name] or {}
+		local waiting = iconUsers[name]
+		iconUsers[name] = waiting or {}
 		table.insert(iconUsers[name], image)
+		if not waiting and not table.find(ICON_NAMES, name) then task.spawn(loadIcon, name) end
 	end
 	return image
 end
@@ -707,7 +712,10 @@ connect(UserInputService.InputChanged, function(input)
 	end
 end)
 connect(UserInputService.InputEnded, function(input)
-	if dragging and (input == dragging.input or input.UserInputType == Enum.UserInputType.MouseButton1) then dragging = nil end
+	if dragging and (input == dragging.input or input.UserInputType == Enum.UserInputType.MouseButton1) then
+		if dragging.done then dragging.done() end
+		dragging = nil
+	end
 end)
 
 local frameTime = 1 / 60
@@ -805,7 +813,8 @@ local function paintTab(i, hovered)
 	fadeBase(tab.rim, "Transparency", on and 0.35 or 0.88, 0.22)
 end
 
-for i, tab in ipairs(tabs) do
+local function buildTab(i)
+	local tab = tabs[i]
 	tab.layer = newLayer(itemsLayer, 0)
 	tab.button = create("TextButton", {
 		Parent = items, Layer = tab.layer, AutoButtonColor = false, Text = "",
@@ -820,6 +829,7 @@ for i, tab in ipairs(tabs) do
 	})
 	feel(tab.button, function() paintTab(i) end, function() paintTab(i, true) end, 0.92)
 end
+for i in ipairs(tabs) do buildTab(i) end
 layoutTabs()
 
 local messageToken = 0
@@ -946,6 +956,10 @@ end
 
 local PAGES = {}
 
+local function pageOf(tab)
+	return (tab.build or PAGES[tab.name])()
+end
+
 local function introPage(i)
 	local tab = tabs[i]
 	local page = newPage(172)
@@ -968,7 +982,7 @@ local function introPage(i)
 	end)
 	tap(go, function()
 		tab.entered = true
-		showPage(PAGES[tab.name](), 0, 26)
+		showPage(pageOf(tab), 0, 26)
 	end, page)
 	return page
 end
@@ -979,7 +993,7 @@ local function selectTab(i)
 	activeTab = i
 	layoutTabs(0.4)
 	for n in ipairs(tabs) do paintTab(n) end
-	local page = tabs[i].entered and PAGES[tabs[i].name]() or introPage(i)
+	local page = tabs[i].entered and pageOf(tabs[i]) or introPage(i)
 	if card.open then
 		showPage(page, i > previous and 34 or -34, 0)
 		return
@@ -1113,10 +1127,11 @@ local function savedIndex(script)
 	end
 end
 
--- the newest three saved scripts sit in the dock, one tap from their page
+-- the newest saved scripts (three, fewer with extra tabs) sit in the dock, one tap from their page
 local function drawPins()
 	local wanted = {}
-	for i = 1, math.min(3, #settings.Saved) do wanted[settings.Saved[i].slug] = i end
+	local room = math.clamp(math.floor((WIDTH - 164 - 43 * #tabs) / 40), 0, 3)
+	for i = 1, math.min(room, #settings.Saved) do wanted[settings.Saved[i].slug] = i end
 	for slug, pin in pairs(pinned) do
 		if not wanted[slug] then
 			pinned[slug] = nil
@@ -1822,7 +1837,7 @@ connect(LocalPlayer.CharacterAdded, function(character)
 end)
 
 -- the whole bar is the slider, so it is easy to grab on a phone
-local function slider(parent, y, title, property, low, high, fallback, guard)
+local function slider(parent, y, title, low, high, step, get, set, guard, scroller)
 	local w = WIDTH - PAD * 2
 	local track = create("TextButton", {
 		Parent = parent, AutoButtonColor = false, Text = "", BackgroundColor3 = gray(24),
@@ -1835,26 +1850,27 @@ local function slider(parent, y, title, property, low, high, fallback, guard)
 	write(track, title, 14, MEDIUM, TEXT, 15, 0, 200, 41)
 	local readout = write(track, "", 14, MEDIUM, SOFT, w - 95, 0, 80, 41, { TextXAlignment = Enum.TextXAlignment.Right })
 	local function show(value, response)
-		readout.Text = string.format("%d", value)
+		readout.Text = (string.gsub(string.gsub(string.format("%.3f", value), "0+$", ""), "%.$", ""))
 		move(fill, "Size", at(30 + (w - 30) * math.clamp((value - low) / (high - low), 0, 1), 42), response, 0.9)
 	end
-	show(math.floor(readTweak(property, fallback) + 0.5), 0.5)
+	show(get(), 0.5)
 	local function follow(position)
 		local alpha = math.clamp((position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-		local value = math.floor(low + (high - low) * alpha + 0.5)
-		setTweak(property, value)
+		local value = math.clamp(low + math.floor((high - low) * alpha / step + 0.5) * step, low, high)
+		set(value)
 		show(value, 0.14)
 	end
 	track.InputBegan:Connect(function(input)
 		if not guard.live then return end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = { input = input, move = follow }
+			if scroller then scroller.ScrollingEnabled = false end
+			dragging = { input = input, move = follow, done = function() if scroller then scroller.ScrollingEnabled = true end end }
 			follow(input.Position)
 		end
 	end)
 	track.MouseEnter:Connect(function() fadeBase(rim, "Transparency", 0.8) end)
 	track.MouseLeave:Connect(function() fadeBase(rim, "Transparency", 0.93) end)
-	return function() show(math.floor(readTweak(property, fallback) + 0.5), 0.4) end
+	return function() show(get(), 0.4) end
 end
 
 local function playerHeader(page, active)
@@ -1879,10 +1895,14 @@ end
 PAGES.Player = function()
 	local page = newPage(270)
 	playerHeader(page, "You")
+	local function tweak(y, title, property, low, high, fallback)
+		return slider(page.root, y, title, low, high, 1, function() return math.floor(readTweak(property, fallback) + 0.5) end,
+			function(value) setTweak(property, value) end, page)
+	end
 	local refresh = {
-		slider(page.root, 74, "Walk speed", "WalkSpeed", 0, 200, 16, page),
-		slider(page.root, 122, "Jump power", "JumpPower", 0, 300, 50, page),
-		slider(page.root, 170, "Field of view", "FieldOfView", 40, 120, 70, page),
+		tweak(74, "Walk speed", "WalkSpeed", 0, 200, 16),
+		tweak(122, "Jump power", "JumpPower", 0, 300, 50),
+		tweak(170, "Field of view", "FieldOfView", 40, 120, 70),
 	}
 	local half = (WIDTH - PAD * 2 - 8) / 2
 	textButton(page.root, "Reset", PAD, 220, half, false, function()
@@ -2029,7 +2049,7 @@ end
 
 ---------------------------------------------------------------- hide, unload, start
 
-local collapsed = false
+local collapsed, booted = false, false
 local function setCollapsed(on)
 	if collapsed == on or not items.Visible then return end
 	collapsed = on
@@ -2063,10 +2083,173 @@ unload = function()
 	later(0.6, finish)
 end
 
-env.IsnowHub = {
-	Unload = function() unload() end,
-	Toggle = function() setCollapsed(not collapsed) end,
-}
+---------------------------------------------------------------- your own tabs
+
+local Hub = { Flags = {} }
+
+local function addTab(config)
+	if #tabs >= 7 then return error("Isnow Hub: the dock fits three extra tabs", 3) end
+	local index = #tabs + 1
+	local tab = { icon = config.Icon or "widget-bold", name = config.Title or "Tab", blurb = config.Description, entered = not config.Description }
+	local elements, offset = {}, 0
+	local w = WIDTH - PAD * 2
+
+	tab.build = function()
+		local total = 58
+		for _, element in ipairs(elements) do total = total + element.height + 6 end
+		local page = newPage(math.min(total + PAD - 6, 400, maxCard()))
+		icon(page.root, tab.icon, 20, TEXT, PAD + 5, 19)
+		write(page.root, tab.name, 18, BOLD, TEXT, PAD + 34, 17, 300, 24)
+		local list = create("ScrollingFrame", {
+			Parent = page.root, BackgroundTransparency = 1, Position = at(0, 54), Size = at(WIDTH, page.height - 62),
+			CanvasSize = at(0, total - 54 + 4), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+		})
+		local y = 2
+		for i, element in ipairs(elements) do
+			element.draw(reveal(list, math.min(i, 8) * 0.03, 10), y, page, list)
+			y = y + element.height + 6
+		end
+		list.CanvasPosition = Vector2.new(0, offset)
+		list:GetPropertyChangedSignal("CanvasPosition"):Connect(function() offset = list.CanvasPosition.Y end)
+		return page
+	end
+
+	-- keeps the value, the flag and the callback together
+	local function add(c, height, draw)
+		local element = { Value = c.Default, height = height }
+		local drawn
+		element.draw = function(...) drawn = draw(element, ...) end
+		function element:Set(value, quiet)
+			element.Value = value
+			if c.Flag then Hub.Flags[c.Flag] = value end
+			if drawn then drawn(value) end
+			if c.Callback and not quiet then task.spawn(c.Callback, value) end
+		end
+		if c.Flag then Hub.Flags[c.Flag] = c.Default end
+		table.insert(elements, element)
+		return element
+	end
+
+	local function row(parent, y, title)
+		local target = hit(parent, PAD, y, w, 42, 15, 24)
+		local rim = stroke(target, 0.93)
+		write(target, title or "", 14, MEDIUM, TEXT, 15, 0, w - 170, 41)
+		feel(target, function()
+			move(target, "BackgroundColor3", gray(24), 0.2)
+			fadeBase(rim, "Transparency", 0.93)
+		end, function()
+			move(target, "BackgroundColor3", gray(34), 0.2)
+			fadeBase(rim, "Transparency", 0.84)
+		end, 0.985)
+		return target
+	end
+
+	local function valueText(target, text, inset)
+		return write(target, text, 14, REGULAR, SOFT, w - 150 - inset, 0, 150, 41, { TextXAlignment = Enum.TextXAlignment.Right })
+	end
+
+	local Tab = {}
+
+	function Tab:Section(text)
+		return add({}, 20, function(_, parent, y) write(parent, text, 12, REGULAR, MUTED, PAD + 5, y + 1, w, 18) end)
+	end
+
+	function Tab:Button(c)
+		return add(c, 42, function(_, parent, y, page)
+			local target = row(parent, y, c.Title)
+			icon(target, "arrow-right-linear", 15, SOFT, w - 30, 13.5)
+			tap(target, function() if c.Callback then task.spawn(c.Callback) end end, page)
+		end)
+	end
+
+	function Tab:Toggle(c)
+		c.Default = c.Default == true
+		return add(c, 42, function(element, parent, y, page)
+			local target = row(parent, y, c.Title)
+			local track = box(target, w - 51, 10, 38, 22, 11, 48)
+			local knob = box(track, 3, 3, 16, 16, 8, 170)
+			local function paint(on, response)
+				response = response or 0.24
+				move(track, "BackgroundColor3", gray(on and 236 or 48), response)
+				move(knob, "Position", at(on and 19 or 3, 3), response * 1.3, 0.75)
+				move(knob, "BackgroundColor3", gray(on and 16 or 170), response)
+			end
+			paint(element.Value, 0.01)
+			tap(target, function() element:Set(not element.Value) end, page)
+			return paint
+		end)
+	end
+
+	function Tab:Slider(c)
+		local low, high = c.Min or 0, c.Max or 100
+		c.Default = c.Default or low
+		return add(c, 42, function(element, parent, y, page, list)
+			return slider(parent, y, c.Title, low, high, c.Step or 1, function() return element.Value end,
+				function(value) if value ~= element.Value then element:Set(value) end end, page, list)
+		end)
+	end
+
+	function Tab:Input(c)
+		c.Default = c.Default or ""
+		return add(c, 42, function(element, parent, y)
+			local target = row(parent, y, c.Title)
+			local field = create("TextBox", {
+				Parent = target, BackgroundTransparency = 1, Position = at(w - 215, 0), Size = at(200, 41), Font = REGULAR,
+				TextSize = 14, TextColor3 = TEXT, PlaceholderText = c.Placeholder or "Type here", PlaceholderColor3 = MUTED,
+				Text = element.Value, ClearTextOnFocus = false, ClipsDescendants = true, TextXAlignment = Enum.TextXAlignment.Right,
+			})
+			field.FocusLost:Connect(function() if field.Text ~= element.Value then element:Set(field.Text) end end)
+			return function(value) field.Text = value end
+		end)
+	end
+
+	-- the choices open as their own page, so long lists stay easy to tap
+	function Tab:Dropdown(c)
+		local values = c.Values or {}
+		if c.Default == nil then c.Default = values[1] end
+		return add(c, 42, function(element, parent, y, page)
+			local target = row(parent, y, c.Title)
+			local current = valueText(target, tostring(element.Value or "None"), 36)
+			icon(target, "alt-arrow-right-linear", 14, MUTED, w - 28, 14)
+			tap(target, function()
+				local height = math.min(58 + #values * 48 + PAD - 6, 400, maxCard())
+				local picker = newPage(height)
+				write(picker.root, c.Title, 18, BOLD, TEXT, PAD + 5, 17, 300, 24)
+				local list = create("ScrollingFrame", {
+					Parent = picker.root, BackgroundTransparency = 1, Position = at(0, 54), Size = at(WIDTH, height - 62),
+					CanvasSize = at(0, #values * 48 + 4), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+				})
+				for i, value in ipairs(values) do
+					local choice = row(reveal(list, math.min(i, 8) * 0.03, 10), 2 + (i - 1) * 48, tostring(value))
+					if value == element.Value then icon(choice, "check-circle-bold", 18, TEXT, w - 33, 12) end
+					tap(choice, function()
+						element:Set(value)
+						showPage(tab.build(), -34, 0)
+					end, picker)
+				end
+				showPage(picker, 34, 0)
+			end, page)
+			return function(value) current.Text = tostring(value) end
+		end)
+	end
+
+	table.insert(tabs, tab)
+	buildTab(index)
+	tap(tab.button, function() selectTab(index) end)
+	layoutTabs(booted and 0.4 or nil)
+	drawPins()
+	if booted then
+		tab.layer:fade(1, 0.3)
+		paintTab(index)
+	end
+	return Tab
+end
+
+function Hub:Tab(config) return addTab(config or {}) end
+function Hub:Notify(text, seconds) say(tostring(text), seconds or 2.4) end
+function Hub:Toggle() setCollapsed(not collapsed) end
+function Hub:Unload() unload() end
+env.IsnowHub = Hub
 
 tap(clock, function() setCollapsed(not collapsed) end)
 
@@ -2125,6 +2308,7 @@ task.spawn(function()
 	task.wait(0.24)
 	items.Visible = true
 	clockLayer:fade(1, 0.3)
+	booted = true
 	for i, tab in ipairs(tabs) do
 		task.wait(0.09)
 		tab.button.Position = at(tab.center, DOCK_HEIGHT / 2 + 9)
@@ -2138,4 +2322,4 @@ task.spawn(function()
 	avatarLayer:fade(1, 0.4)
 end)
 
-return env.IsnowHub
+return Hub

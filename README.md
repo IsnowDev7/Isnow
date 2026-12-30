@@ -16,6 +16,9 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/
 - **Home:** frame rate, ping, players and the scripts you ran last.
 - **Settings:** hide patched scripts, keyless only, background blur, shortcut, storage and unload.
 
+Add up to three tabs of your own with `Isnow:Tab({ Title, Icon, Description })`, then `Tab:Section`, `Button`,
+`Toggle`, `Slider`, `Dropdown` and `Input`. `Icon` takes any Solar icon name. See `example.lua`.
+
 `RightShift` or a tap on the clock hides the dock. `getgenv().IsnowHub.Unload()` removes it and puts your
 speed, jump and camera back. Settings, icons and thumbnails are saved in the `IsnowHub` folder of your
 executor's workspace. Thumbnails that are not PNG or JPEG are converted through the public proxy
@@ -36,7 +39,7 @@ local Tab = Window:Tab({ Title = "Player", Icon = "user" })
 Tab:Toggle({ Title = "Enabled", Default = false, Flag = "Enabled", Callback = print })
 ```
 
-See `example.lua` for every element.
+See `example-window.lua` for every element.
 
 ### API
 
