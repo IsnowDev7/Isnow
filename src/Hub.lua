@@ -1,7 +1,7 @@
 --!nocheck
 -- Isnow Hub: a dock that finds and runs scripts from ScriptBlox.
 -- Icons: Solar by 480 Design (CC BY 4.0)
--- Optional: loadstring(source)({ AssetBase = "https://.../assets/icons/" })
+-- Optional: loadstring(source)({ SpotifyClientId = "...", AssetBase = "https://.../assets/icons/" })
 
 local options = ...
 if type(options) ~= "table" then options = {} end
@@ -14,6 +14,7 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 local env = type(getgenv) == "function" and getgenv() or _G
@@ -290,11 +291,12 @@ end
 
 local function write(parent, text, size, font, color, x, y, w, h, extra)
 	local props = {
-		Parent = parent, BackgroundTransparency = 1, Text = text, TextSize = size, Font = font,
+		Parent = parent, BackgroundTransparency = 1, Text = text, TextSize = size,
 		TextColor3 = color, Position = at(x, y), Size = at(w, h),
 		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	}
+	props[typeof(font) == "Font" and "FontFace" or "Font"] = font
 	for key, value in pairs(extra or {}) do props[key] = value end
 	return create("TextLabel", props)
 end
@@ -378,6 +380,8 @@ local iconUsers = {}
 local ICON_NAMES = {
 	"house-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
 	"magnifier-linear", "arrow-right-linear", "heart-linear", "heart-bold",
+	"music-notes-bold", "bolt-bold", "play-bold", "pause-bold", "rewind-back-bold", "rewind-forward-bold",
+	"shuffle-linear", "repeat-linear",
 }
 
 local function loadIcon(name)
@@ -656,10 +660,14 @@ cardBody.Visible = false
 
 local stage = create("Frame", { Parent = cardBody, BackgroundTransparency = 1, Size = at(WIDTH, 1200) })
 
+local hidden, booted = false, false
+local island = { bottom = 0 } -- filled in further down
+
 local lift = 0
 local function maxCard()
 	local viewport = workspace.CurrentCamera.ViewportSize
-	return math.floor((viewport.Y - MARGIN - lift) / rootScale.Scale - DOCK_HEIGHT - GAP - 14)
+	local top = lift > 0 and 0 or island.bottom
+	return math.floor((viewport.Y - MARGIN - lift - top) / rootScale.Scale - DOCK_HEIGHT - GAP - 14)
 end
 
 local function reflow()
@@ -670,6 +678,7 @@ local function reflow()
 		lift = math.max(0, viewport.Y - UserInputService.OnScreenKeyboardPosition.Y)
 	end
 	move(root, "Position", UDim2.new(0.5, 0, 1, -MARGIN - lift), 0.3)
+	if island.reflow then island.reflow() end
 end
 
 ---------------------------------------------------------------- moving parts
@@ -773,14 +782,17 @@ local avatar = create("ImageLabel", {
 })
 round(avatar, 17)
 
-local function setDock(p) dockShell.place(p[1], p[2], p[3], DOCK_HEIGHT) end
-local dockRect = { 0, 90, WIDTH }
+local function setDock(p)
+	dockShell.place(p[1], p[2], math.max(1, p[3]), math.max(1, p[4]))
+	items.Position = at(-p[1], (p[4] - DOCK_HEIGHT) / 2) -- the tabs stay put while the shell changes around them
+end
+local dockRect = { 0, 90, WIDTH, DOCK_HEIGHT }
 setDock(dockRect)
-local function moveDock(x, y, w, response, damping)
-	drive(dockShell, "rect", { x, y, w }, function(p)
-		dockRect = { p[1], p[2], p[3] }
+local function moveDock(x, y, w, h, response, damping, done)
+	drive(dockShell, "rect", { x, y, w, h }, function(p)
+		dockRect = { p[1], p[2], p[3], p[4] }
 		setDock(p)
-	end, { from = dockRect, response = response, damping = damping, epsilon = 0.05 })
+	end, { from = dockRect, response = response, damping = damping, epsilon = 0.05, done = done })
 end
 
 local tabs = {
@@ -834,6 +846,7 @@ layoutTabs()
 
 local messageToken = 0
 local function say(text, seconds, busy)
+	if hidden then return island.notice(text, seconds) end
 	messageToken = messageToken + 1
 	local token = messageToken
 	itemsLayer:fade(0, 0.22, function() items.Visible = false end)
@@ -928,7 +941,7 @@ local function setBlur(on)
 	move(blur, "Size", on and settings.Blur and 14 or 0, 0.5)
 end
 
-local function closeCard()
+local function closeCard(x, y, w, h)
 	if not card.open then return end
 	card.open = false
 	local tab = tabs[activeTab]
@@ -937,8 +950,8 @@ local function closeCard()
 	layoutTabs(0.38)
 	for i in ipairs(tabs) do paintTab(i) end
 	setBlur(false)
-	cardLayer:fade(0, 0.3)
-	moveCard(tab.center - 80, -26, 160, 70, 0.36, function()
+	cardLayer:fade(0, x and 0.42 or 0.3)
+	moveCard(x or tab.center - 80, y or -26, w or 160, h or 70, x and 0.44 or 0.36, function()
 		if card.open then return end
 		cardBody.Visible = false
 		if currentPage then
@@ -2017,7 +2030,7 @@ PAGES.Settings = function()
 	toggle(2, "KeylessOnly", "Keyless only", "Leave out scripts behind a key system.", refilter)
 	toggle(3, "Blur", "Blur the game", "Soften the background while a tab is open.", function() setBlur(true) end)
 
-	local y = row(4, "Shortcut", "Hides or shows the dock. Tapping the clock works too.")
+	local y = row(4, "Shortcut", "Hides or shows everything. Tapping the island works too.")
 	local key = hit(page.root, WIDTH - PAD - 96, y + 5, 92, 27, 13.5, 36)
 	stroke(key, 0.9)
 	local keyText = write(key, settings.ToggleKey, 12, MEDIUM, TEXT, 0, 0, 92, 26, { TextXAlignment = Enum.TextXAlignment.Center })
@@ -2049,18 +2062,6 @@ end
 
 ---------------------------------------------------------------- hide, unload, start
 
-local collapsed, booted = false, false
-local function setCollapsed(on)
-	if collapsed == on or not items.Visible then return end
-	collapsed = on
-	closeCard()
-	for _, tab in ipairs(tabs) do tab.layer:fade(on and 0 or 1, on and 0.16 or 0.4) end
-	avatarLayer:fade(on and 0 or 1, on and 0.16 or 0.4)
-	pinsLayer:fade(on and 0 or 1, on and 0.16 or 0.4)
-	local w = on and 80 or WIDTH
-	moveDock((WIDTH - w) / 2, 0, w, 0.42, 0.88)
-end
-
 local closing = false
 unload = function()
 	if closing then return end
@@ -2077,11 +2078,805 @@ unload = function()
 		gui:Destroy()
 	end
 	later(0.12, function()
-		moveDock(dockRect[1], 90, dockRect[3], 0.4)
+		if not hidden then moveDock(0, 90, WIDTH, DOCK_HEIGHT, 0.4) end
 		dockLayer:fade(0, 0.35)
+		island.leave()
 	end)
 	later(0.6, finish)
 end
+
+-- The window and the dock fly into the island, and come back out of it.
+local reopen
+local function setHidden(on)
+	if hidden == on or not booted or closing then return end
+	hidden = on
+	if on then
+		local x, y, w, h = island.target()
+		reopen = activeTab
+		closeCard(x, y, w, h)
+		later(reopen and 0.07 or 0, function()
+			if not hidden then return end
+			moveDock(x, y, w, h, 0.46, 0.92, function() if hidden then dockBody.Visible = false end end)
+			dockLayer:fade(0, 0.52)
+		end)
+		later(0.3, island.gulp)
+	else
+		dockBody.Visible = true
+		island.gulp()
+		moveDock(0, 0, WIDTH, DOCK_HEIGHT, 0.56, 0.8)
+		dockLayer:fade(1, 0.24)
+		later(0.24, function()
+			if reopen and not hidden and not activeTab then selectTab(reopen) end
+			reopen = nil
+		end)
+	end
+end
+function island.toggle() setHidden(not hidden) end
+
+---------------------------------------------------------------- Spotify
+
+-- Signs in with PKCE, so no client secret is involved. The sound plays in the
+-- Spotify app; this only reads what is on and sends the controls.
+local function buildSpotify()
+	local REDIRECT = "http://127.0.0.1:8888/callback"
+	local PATH = FOLDER .. "/spotify.json"
+	local send = type(request) == "function" and request or type(http_request) == "function" and http_request
+		or type(syn) == "table" and syn.request or type(http) == "table" and http.request or nil
+	local Spotify = { available = send ~= nil }
+	local data = {}
+
+	if hasFiles then
+		pcall(function()
+			if isfile(PATH) then
+				local saved = HttpService:JSONDecode(readfile(PATH))
+				if type(saved) == "table" then data = saved end
+			end
+		end)
+	end
+	local function save()
+		if hasFiles then pcall(function() writefile(PATH, HttpService:JSONEncode(data)) end) end
+	end
+
+	function Spotify.setClient(id)
+		if data.client == id then return end
+		data = { client = id }
+		save()
+	end
+	if type(options.SpotifyClientId) == "string" then Spotify.setClient(options.SpotifyClientId) end
+	function Spotify.hasClient() return data.client ~= nil end
+	function Spotify.signedIn() return data.refresh ~= nil end
+
+	local function sha256(text)
+		local band, bxor, bnot, rrotate, rshift = bit32.band, bit32.bxor, bit32.bnot, bit32.rrotate, bit32.rshift
+		local k, h, n = {}, {}, 2
+		while #k < 64 do
+			local prime = true
+			for i = 2, math.floor(math.sqrt(n)) do
+				if n % i == 0 then prime = false break end
+			end
+			if prime then
+				if #h < 8 then table.insert(h, math.floor((n ^ (1 / 2) % 1) * 4294967296)) end
+				table.insert(k, math.floor((n ^ (1 / 3) % 1) * 4294967296))
+			end
+			n = n + 1
+		end
+		local size = #text * 8
+		text = text .. "\128" .. string.rep("\0", (55 - #text) % 64) .. "\0\0\0\0"
+			.. string.char(band(rshift(size, 24), 255), band(rshift(size, 16), 255), band(rshift(size, 8), 255), band(size, 255))
+		for start = 1, #text, 64 do
+			local w = {}
+			for i = 0, 15 do
+				local a, b, c, d = string.byte(text, start + i * 4, start + i * 4 + 3)
+				w[i + 1] = a * 16777216 + b * 65536 + c * 256 + d
+			end
+			for i = 17, 64 do
+				local x, y = w[i - 15], w[i - 2]
+				w[i] = (w[i - 16] + bxor(rrotate(x, 7), rrotate(x, 18), rshift(x, 3)) + w[i - 7]
+					+ bxor(rrotate(y, 17), rrotate(y, 19), rshift(y, 10))) % 4294967296
+			end
+			local v = { h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8] }
+			for i = 1, 64 do
+				local a, e = v[1], v[5]
+				local t1 = v[8] + bxor(rrotate(e, 6), rrotate(e, 11), rrotate(e, 25))
+					+ bxor(band(e, v[6]), band(bnot(e), v[7])) + k[i] + w[i]
+				local t2 = bxor(rrotate(a, 2), rrotate(a, 13), rrotate(a, 22))
+					+ bxor(band(a, v[2]), band(a, v[3]), band(v[2], v[3]))
+				v = { (t1 + t2) % 4294967296, a, v[2], v[3], (v[4] + t1) % 4294967296, e, v[6], v[7] }
+			end
+			for i = 1, 8 do h[i] = (h[i] + v[i]) % 4294967296 end
+		end
+		local bytes = {}
+		for i = 1, 8 do
+			for shift = 24, 0, -8 do table.insert(bytes, band(rshift(h[i], shift), 255)) end
+		end
+		return bytes
+	end
+
+	local function base64url(bytes)
+		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+		local out = {}
+		for i = 1, #bytes, 3 do
+			local value = bytes[i] * 65536 + (bytes[i + 1] or 0) * 256 + (bytes[i + 2] or 0)
+			for n = 0, math.min(3, #bytes - i + 1) do
+				local index = math.floor(value / 64 ^ (3 - n)) % 64 + 1
+				table.insert(out, string.sub(alphabet, index, index))
+			end
+		end
+		return table.concat(out)
+	end
+
+	local function form(fields)
+		local parts = {}
+		for _, pair in ipairs(fields) do table.insert(parts, pair[1] .. "=" .. HttpService:UrlEncode(pair[2])) end
+		return table.concat(parts, "&")
+	end
+
+	local function fetch(options)
+		local ok, response = pcall(send, options)
+		if not ok or type(response) ~= "table" then return 0, {}, {} end
+		local body
+		if type(response.Body) == "string" and response.Body ~= "" then
+			pcall(function() body = HttpService:JSONDecode(response.Body) end)
+		end
+		return tonumber(response.StatusCode) or 0, type(body) == "table" and body or {}, response.Headers or {}
+	end
+
+	function Spotify.loginLink()
+		-- saved, because a phone may close the game while the browser is open
+		data.verifier = string.gsub(HttpService:GenerateGUID(false) .. HttpService:GenerateGUID(false), "-", "")
+		data.state = string.sub(string.gsub(HttpService:GenerateGUID(false), "-", ""), 1, 16)
+		save()
+		return "https://accounts.spotify.com/authorize?" .. form({
+			{ "client_id", data.client }, { "response_type", "code" }, { "redirect_uri", REDIRECT },
+			{ "state", data.state }, { "scope", "user-read-playback-state user-modify-playback-state" },
+			{ "code_challenge_method", "S256" }, { "code_challenge", base64url(sha256(data.verifier)) },
+		})
+	end
+
+	local access, expires, refreshing = nil, 0, false
+
+	local function exchange(fields)
+		table.insert(fields, { "client_id", data.client })
+		local status, body = fetch({
+			Url = "https://accounts.spotify.com/api/token", Method = "POST",
+			Headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }, Body = form(fields),
+		})
+		if status == 200 and body.access_token then
+			access, expires = body.access_token, os.clock() + (tonumber(body.expires_in) or 3600) - 60
+			data.refresh = body.refresh_token or data.refresh
+			data.verifier, data.state = nil, nil
+			save()
+			return true
+		end
+		return false, status, body
+	end
+
+	-- Yields. Takes the address the browser ended on.
+	function Spotify.finish(link)
+		if string.find(link, "[?&]error=") then return false, "Spotify login was cancelled." end
+		local code = string.match(link, "[?&]code=([^&#%s]+)")
+		if not code then return false, "That link has no login code in it." end
+		if not data.verifier or string.match(link, "[?&]state=([^&#%s]+)") ~= data.state then
+			return false, "That link is old. Copy a new login link."
+		end
+		local ok, status, body = exchange({
+			{ "grant_type", "authorization_code" }, { "code", code }, { "redirect_uri", REDIRECT }, { "code_verifier", data.verifier },
+		})
+		if ok then return true end
+		if status == 0 then return false, "Couldn't reach Spotify." end
+		return false, tostring(body.error_description or body.error or "Spotify said no (" .. status .. ").")
+	end
+
+	function Spotify.signOut()
+		access = nil
+		data = { client = data.client }
+		save()
+	end
+
+	local function token(renew)
+		while refreshing do task.wait(0.1) end
+		if access and not renew and os.clock() < expires then return access end
+		if not data.refresh then return nil end
+		refreshing = true
+		local ok, status = exchange({ { "grant_type", "refresh_token" }, { "refresh_token", data.refresh } })
+		refreshing = false
+		if ok then return access end
+		access = nil
+		if status == 400 then Spotify.signOut() end
+		return nil
+	end
+
+	-- Yields. Status 0 means Spotify couldn't be reached.
+	function Spotify.call(method, path)
+		local status, body, headers = 0, {}, {}
+		for attempt = 1, 2 do
+			local key = token(attempt == 2)
+			if not key then return 0, {}, {} end
+			status, body, headers = fetch({
+				Url = "https://api.spotify.com/v1/me/player" .. path, Method = method,
+				Headers = { Authorization = "Bearer " .. key, ["Content-Type"] = "application/json" },
+				Body = method ~= "GET" and "{}" or nil,
+			})
+			if status ~= 401 then break end
+		end
+		return status, body, headers
+	end
+
+	return Spotify
+end
+
+---------------------------------------------------------------- island
+
+-- Tap hides or shows the window and the dock. Hold opens the music player.
+local function buildIsland()
+	local Spotify = buildSpotify()
+	local FONT = Font.new("rbxassetid://12187365364", Enum.FontWeight.Medium) -- Inter
+	local HEIGHT, BIG = 38, 410
+	local SIZES = { rest = { 236, HEIGHT, 19 }, music = { 286, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 } }
+	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 } }
+	local RIGHT = { TextXAlignment = Enum.TextXAlignment.Right }
+	local YELLOW = Color3.fromRGB(255, 204, 0)
+
+	local mode, track, playing, busy = "rest", nil, false, false
+	local layer = newLayer(base, 0)
+	local frame = create("Frame", {
+		Parent = gui, Layer = layer, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, -70), Size = at(WIDTH, HEIGHT), ZIndex = 5,
+	})
+	local scale = create("UIScale", { Parent = frame, Scale = 1 })
+
+	local corners = {}
+	local function blob(zIndex, anchor)
+		local shape = create("Frame", {
+			Parent = frame, ZIndex = zIndex, ClipsDescendants = true, Active = true, AnchorPoint = anchor,
+			BackgroundColor3 = gray(255), Position = at(WIDTH / 2, 0), Size = at(HEIGHT, HEIGHT),
+		})
+		create("UIGradient", {
+			Parent = shape, Rotation = 90, Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, gray(5)), ColorSequenceKeypoint.new(0.65, gray(10)), ColorSequenceKeypoint.new(1, gray(20)),
+			}),
+		})
+		stroke(shape, 0.92)
+		return shape, round(shape, 19)
+	end
+	local sub = blob(1, Vector2.new(0, 0))
+	local body, bodyCorner = blob(2, Vector2.new(0.5, 0))
+	table.insert(corners, bodyCorner)
+	local press = create("UIScale", { Parent = body, Scale = 1 })
+
+	-- small second pill: icon and yellow title
+	local subLayer = newLayer(layer, 0)
+	setBase(sub, "BackgroundTransparency", 0)
+	icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = subLayer })
+	local subText = write(sub, "", 13, FONT, YELLOW, 35, 0, 200, HEIGHT - 1, { Layer = subLayer })
+
+	-- the cover, blurred, lights the player from behind
+	local glowLayer = newLayer(layer, 0)
+	local glow = create("ImageLabel", {
+		Parent = body, Layer = glowLayer, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+		ScaleType = Enum.ScaleType.Crop, ImageTransparency = 1,
+	})
+	table.insert(corners, round(glow, 19))
+	local shade = create("Frame", { Parent = body, Layer = glowLayer, BackgroundColor3 = gray(0), Size = UDim2.fromScale(1, 1), ZIndex = 2 })
+	table.insert(corners, round(shade, 19))
+	create("UIGradient", {
+		Parent = shade, Rotation = 24, Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.62), NumberSequenceKeypoint.new(0.55, 0.3), NumberSequenceKeypoint.new(1, 0.08),
+		}),
+	})
+
+	local touch = create("TextButton", {
+		Parent = body, BackgroundTransparency = 1, AutoButtonColor = false, Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 3,
+	})
+
+	local groups = {}
+	local function group(name, width)
+		local own = newLayer(layer, name == "rest" and 1 or 0)
+		local holder = create("Frame", {
+			Parent = body, Layer = own, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0),
+			Size = width and at(width, 200) or UDim2.fromScale(1, 1), Visible = name == "rest", ZIndex = 4,
+		})
+		groups[name] = { layer = own, frame = holder, scale = create("UIScale", { Parent = holder, Scale = 1 }), on = name == "rest" }
+		return holder
+	end
+	local function show(item, on)
+		if item.on == on then return end
+		item.on = on
+		if on then item.frame.Visible = true end
+		item.layer:fade(on and 1 or 0, on and 0.34 or 0.15, function()
+			if not item.on then item.frame.Visible = false end
+		end)
+		move(item.scale, "Scale", on and 1 or 0.88, on and 0.44 or 0.3, on and 0.8 or 1)
+	end
+
+	-- small: icon at the left, title at the right, nothing between them
+	local function smallTitle(parent, text)
+		local label = write(parent, text, 14, FONT, TEXT, 0, 0, 176, HEIGHT - 1, RIGHT)
+		label.AnchorPoint, label.Position = Vector2.new(1, 0), UDim2.new(1, -16, 0, 0)
+		return label
+	end
+	local rest = group("rest")
+	icon(rest, "code-square-bold", 19, TEXT, 14, 9.5)
+	smallTitle(rest, "Isnow")
+	local musicTitle = smallTitle(group("music"), "")
+
+	-- cover
+	local coverLayer = newLayer(layer, 0)
+	local cover = create("Frame", { Parent = body, Layer = coverLayer, BackgroundColor3 = gray(38), ZIndex = 6 })
+	local coverCorner = round(cover, 8)
+	local note = icon(cover, "music-notes-bold", 0, gray(150), 0, 0, {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.46, 0.46),
+	})
+	local picture = create("ImageLabel", {
+		Parent = cover, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Crop, ImageTransparency = 1,
+	})
+	local pictureCorner = round(picture, 8)
+	local coverRect = COVERS.rest
+	local function setCover(p)
+		coverRect = { p[1], p[2], p[3], p[4] }
+		cover.Position, cover.Size = at(p[1], p[2]), at(p[3], p[3])
+		coverCorner.CornerRadius = UDim.new(0, p[4])
+		pictureCorner.CornerRadius = coverCorner.CornerRadius
+	end
+	setCover(coverRect)
+
+	-- player
+	local player = group("player", BIG)
+	local title = write(player, "", 20, FONT, TEXT, 132, 28, BIG - 158, 26, RIGHT)
+	local artist = write(player, "", 14, FONT, gray(172), 132, 55, BIG - 158, 20, RIGHT)
+	local bars = {}
+	for i = 1, 5 do
+		bars[i] = box(player, 102 + (i - 1) * 4.4, 57, 2.8, 3, 1.4, 235)
+		bars[i].AnchorPoint = Vector2.new(0, 0.5)
+	end
+	local elapsed = write(player, "0:00", 11, FONT, gray(160), 26, 107, 40, 14)
+	local remaining = write(player, "-0:00", 11, FONT, gray(160), BIG - 66, 107, 40, 14, RIGHT)
+	local rail = box(player, 70, 111, 270, 6, 3, 255, 0.8)
+	local fill = box(rail, 0, 0, 0, 6, 3, 255)
+	local seek = create("TextButton", { Parent = player, BackgroundTransparency = 1, AutoButtonColor = false, Text = "", Position = at(62, 100), Size = at(286, 28), ZIndex = 2 })
+
+	local function control(x, name, size, callback)
+		local target = hit(player, x - 23, 137, 46, 46, 23, 255, 1)
+		local image = icon(target, name, size, TEXT, 0, 0, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+		feel(target, function() fadeBase(target, "BackgroundTransparency", 1) end, function() fadeBase(target, "BackgroundTransparency", 0.92) end, 0.84)
+		tap(target, callback)
+		return target, image
+	end
+
+	-- connect
+	local connectCard = group("connect", BIG)
+	icon(connectCard, "music-notes-bold", 28, TEXT, 25, 26)
+	write(connectCard, "Spotify", 20, FONT, TEXT, 132, 20, BIG - 158, 26, RIGHT)
+	local status = write(connectCard, "", 13, FONT, gray(172), 70, 47, BIG - 96, 18, RIGHT)
+	local copy = hit(connectCard, 24, 86, BIG - 48, 38, 19, 240)
+	local copyText = write(copy, "Copy login link", 14, FONT, gray(14), 0, 0, BIG - 48, 37, { TextXAlignment = Enum.TextXAlignment.Center })
+	feel(copy, function() move(copy, "BackgroundColor3", gray(240), 0.2) end, function() move(copy, "BackgroundColor3", gray(255), 0.2) end, 0.97)
+	local fieldBox = box(connectCard, 24, 132, BIG - 48, 38, 19, 30)
+	stroke(fieldBox, 0.92)
+	local field = create("TextBox", {
+		Parent = fieldBox, BackgroundTransparency = 1, Position = at(16, 0), Size = at(BIG - 80, 37), FontFace = FONT, TextSize = 13,
+		TextColor3 = TEXT, PlaceholderColor3 = MUTED, PlaceholderText = "", Text = "", ClearTextOnFocus = false, ClipsDescendants = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	------------------------------------------------------------ shape
+
+	local rect, place = { HEIGHT, HEIGHT, 19 }, { WIDTH / 2, WIDTH / 2, HEIGHT }
+	local noticeText, noticeToken = nil, 0
+
+	local function small() return track and "music" or "rest" end
+	local function isBig() return mode == "player" or mode == "connect" end
+
+	local function arrange(response, damping)
+		local size = SIZES[mode]
+		local text = not isBig() and (noticeText or (playing and string.format("%d fps", math.floor(1 / frameTime + 0.5)))) or nil
+		local subWidth = HEIGHT
+		if text then
+			subText.Text = text
+			subWidth = noticeText and math.min(math.ceil(measure(text, 13, BOLD) * 1.12) + 50, WIDTH - 6 - size[1]) or 96
+			subText.Size = at(subWidth - 47, HEIGHT - 1)
+		end
+		local center = WIDTH / 2 - (text and (subWidth + 6) / 2 or 0)
+		subLayer:fade(text and 1 or 0, text and 0.36 or 0.14)
+		fadeBase(sub, "BackgroundTransparency", text and 0 or 1, text and 0.12 or 0.4)
+		drive(body, "rect", { size[1], size[2], size[3] }, function(p)
+			rect = { p[1], p[2], p[3] }
+			body.Size = at(p[1], p[2])
+			for _, corner in ipairs(corners) do corner.CornerRadius = UDim.new(0, math.max(0, p[3])) end
+		end, { from = rect, response = response or 0.46, damping = damping or 0.74, epsilon = 0.05 })
+		drive(body, "place", { center, text and center + size[1] / 2 + 6 or center + size[1] / 2 - HEIGHT, subWidth }, function(p)
+			place = { p[1], p[2], p[3] }
+			body.Position = at(p[1], 0)
+			sub.Position, sub.Size = at(p[2], 0), at(p[3], HEIGHT)
+		end, { from = place, response = 0.44, damping = 0.78, epsilon = 0.05 })
+		local goal = COVERS[mode]
+		drive(cover, "rect", { goal[1], goal[2], goal[3], goal[4] }, setCover, { from = coverRect, response = 0.44, damping = 0.8, epsilon = 0.05 })
+	end
+
+	local function setMode(name)
+		if mode == name then return end
+		local grew = SIZES[name][2] > SIZES[mode][2]
+		mode = name
+		for key, item in pairs(groups) do show(item, key == name) end
+		coverLayer:fade((name == "music" or name == "player") and 1 or 0, 0.26)
+		glowLayer:fade(name == "player" and 1 or 0, name == "player" and 0.6 or 0.2)
+		if name ~= "connect" then field:ReleaseFocus() end
+		arrange(grew and 0.5 or 0.4, grew and 0.72 or 0.8)
+	end
+	local function shrink() setMode(small()) end
+
+	function island.notice(text, seconds)
+		noticeToken = noticeToken + 1
+		local own = noticeToken
+		noticeText = text
+		arrange()
+		later(seconds or 4, function()
+			if own ~= noticeToken then return end
+			noticeText = nil
+			arrange()
+		end)
+	end
+
+	function island.reflow()
+		local viewport = workspace.CurrentCamera.ViewportSize
+		scale.Scale = math.min(rootScale.Scale, 1.4)
+		-- when the pills would reach Roblox's own buttons, sit below them instead
+		local crowded = (viewport.X - WIDTH * scale.Scale) / 2 < 70
+		local top = crowded and GuiService:GetGuiInset().Y + 4 or 8
+		island.bottom = top + HEIGHT * scale.Scale
+		if booted then move(frame, "Position", UDim2.new(0.5, 0, 0, top), 0.3) end
+		return top
+	end
+
+	function island.enter()
+		layer:fade(1, 0.2)
+		move(frame, "Position", UDim2.new(0.5, 0, 0, island.reflow()), 0.5, 0.72)
+		later(0.16, function() arrange(0.5, 0.7) end)
+	end
+
+	function island.leave()
+		mode = small()
+		drive(body, "rect", { HEIGHT, HEIGHT, 19 }, function(p) body.Size = at(p[1], p[2]) end, { from = rect, response = 0.3, epsilon = 0.05 })
+		move(frame, "Position", UDim2.new(0.5, 0, 0, -90), 0.45)
+	end
+
+	-- where the pill is, in the dock's coordinates: things that hide fly there
+	function island.target()
+		local pill, ratio = SIZES[small()], scale.Scale / rootScale.Scale
+		local offset = (body.AbsolutePosition - root.AbsolutePosition) / rootScale.Scale
+		local center = offset.X + body.AbsoluteSize.X / rootScale.Scale / 2
+		local w = pill[1] * 0.8 * ratio
+		return center - w / 2, offset.Y + 2, w, (HEIGHT - 4) * ratio
+	end
+
+	function island.gulp()
+		local size = SIZES[mode]
+		drive(body, "rect", { size[1] + 16, size[2] + 3, size[3] + 1 }, springs[body] and springs[body].rect and springs[body].rect.set or function(p)
+			rect = { p[1], p[2], p[3] }
+			body.Size = at(p[1], p[2])
+		end, { from = rect, response = 0.2, epsilon = 0.05 })
+		later(0.13, function() arrange(0.42, 0.55) end)
+	end
+
+	------------------------------------------------------------ music
+
+	local position, stamp, length = 0, os.clock(), 0
+	local acted = 0
+	local shuffle, repeating = false, "off"
+	local shuffleImage, repeatImage, pauseImage, playImage
+	local scrubbing
+
+	local function now()
+		return math.clamp(position + (playing and os.clock() - stamp or 0), 0, length)
+	end
+	local function clockText(seconds)
+		seconds = math.floor(seconds)
+		return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+	end
+
+	local function paintControls()
+		fadeBase(pauseImage, "ImageTransparency", playing and 0 or 1, 0.16)
+		fadeBase(playImage, "ImageTransparency", playing and 1 or 0, 0.16)
+		move(shuffleImage, "ImageColor3", shuffle and gray(255) or gray(118), 0.2)
+		move(repeatImage, "ImageColor3", repeating ~= "off" and gray(255) or gray(118), 0.2)
+		local name = repeating == "track" and "repeat-one-linear" or "repeat-linear"
+		if icons[name] then repeatImage.Image = icons[name] end
+	end
+
+	local lineToken = 0
+	local function setArtist(text)
+		lineToken = lineToken + 1
+		artist.Text = text
+	end
+	local function resetArtist() setArtist(track and track.artist or "Press play in Spotify") end
+	local function explain(text)
+		setArtist(text)
+		local own = lineToken
+		later(3, function() if own == lineToken then resetArtist() end end)
+	end
+
+	local function setTrack(item)
+		if (item and item.id) == (track and track.id) then return end
+		track = item
+		title.Text = item and item.name or "Nothing playing"
+		musicTitle.Text = item and item.name or musicTitle.Text
+		resetArtist()
+		fadeBase(picture, "ImageTransparency", 1, 0.2)
+		fadeBase(note, "ImageTransparency", 0, 0.2)
+		fadeBase(glow, "ImageTransparency", 1, 0.3)
+		if item and item.image then
+			withThumbnail(item.image, function(asset)
+				if not asset or track ~= item then return end
+				picture.Image = asset
+				fadeBase(picture, "ImageTransparency", 0, 0.35)
+				fadeBase(note, "ImageTransparency", 1, 0.2)
+			end)
+			withThumbnail("https://wsrv.nl/?w=96&h=96&blur=14&output=png&url=" .. HttpService:UrlEncode(item.image), function(asset)
+				if not asset or track ~= item then return end
+				glow.Image = asset
+				fadeBase(glow, "ImageTransparency", 0.25, 0.7)
+			end)
+		end
+		if not isBig() then
+			if mode == small() then arrange() else shrink() end
+		end
+	end
+
+	local function readItem(item)
+		if type(item) ~= "table" or not item.name then return nil end
+		local names = {}
+		for _, one in ipairs(item.artists or {}) do table.insert(names, one.name) end
+		local images = type(item.album) == "table" and item.album.images or item.images or {}
+		local image = images[2] or images[1]
+		return {
+			id = item.id or item.uri or item.name, name = item.name, image = image and image.url,
+			artist = #names > 0 and table.concat(names, ", ") or type(item.show) == "table" and item.show.name or "",
+		}
+	end
+
+	-- Yields. Returns the status and how long to wait before the next look.
+	local function poll()
+		local began, asked = acted, os.clock()
+		local code, state, headers = Spotify.call("GET", "")
+		if began ~= acted or not running then return code, 1 end
+		if code == 200 then
+			local was = playing
+			playing, shuffle, repeating = state.is_playing == true, state.shuffle_state == true, state.repeat_state or "off"
+			local item = readItem(state.item)
+			length = type(state.item) == "table" and (tonumber(state.item.duration_ms) or 0) / 1000 or 0
+			position, stamp = (tonumber(state.progress_ms) or 0) / 1000, (asked + os.clock()) / 2
+			setTrack(item)
+			paintControls()
+			if was ~= playing and not isBig() then arrange() end
+		elseif code == 204 or not Spotify.signedIn() then
+			playing, length = false, 0
+			setTrack(nil)
+			paintControls()
+			if not isBig() then arrange() end
+		elseif code == 429 then
+			return code, tonumber(headers["Retry-After"] or headers["retry-after"]) or 30
+		end
+		local left = playing and length > 0 and length - now() + 0.6 or 5
+		return code, math.clamp(left, 1, mode == "player" and 3 or 5)
+	end
+
+	local pollNow = false
+	local function command(method, path, delay)
+		acted = acted + 1
+		local own = acted
+		task.spawn(function()
+			local code, answer = Spotify.call(method, path)
+			if not running or own ~= acted then return end
+			if code == 403 then
+				local reason = type(answer.error) == "table" and answer.error.reason
+				explain(reason == "PREMIUM_REQUIRED" and "Spotify Premium is needed for this" or "Spotify doesn't allow that right now")
+			elseif code == 404 then
+				explain("Open Spotify on your phone or PC first")
+			elseif code == 429 then
+				explain("Spotify asked us to slow down")
+			elseif code == 0 or code >= 400 then
+				explain("Couldn't reach Spotify")
+			end
+			task.wait(delay or 0.5)
+			if own == acted then pollNow = true end
+		end)
+	end
+
+	local playTarget
+	local _, backImage = control(BIG / 2 - 66, "rewind-back-bold", 25, function() command("POST", "/previous") end)
+	playTarget, pauseImage = control(BIG / 2, "pause-bold", 29, function()
+		position, stamp = now(), os.clock()
+		playing = not playing
+		paintControls()
+		command("PUT", playing and "/play" or "/pause")
+	end)
+	playImage = icon(playTarget, "play-bold", 30, TEXT, 0, 0, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.53, 0.5) })
+	control(BIG / 2 + 66, "rewind-forward-bold", 25, function() command("POST", "/next") end)
+	_, shuffleImage = control(BIG / 2 - 144, "shuffle-linear", 20, function()
+		shuffle = not shuffle
+		paintControls()
+		command("PUT", "/shuffle?state=" .. tostring(shuffle))
+	end)
+	_, repeatImage = control(BIG / 2 + 144, "repeat-linear", 20, function()
+		repeating = repeating == "off" and "context" or repeating == "context" and "track" or "off"
+		paintControls()
+		command("PUT", "/repeat?state=" .. repeating)
+	end)
+	task.spawn(loadIcon, "repeat-one-linear")
+	setTrack(nil)
+	title.Text = "Nothing playing"
+	resetArtist()
+	paintControls()
+
+	seek.InputBegan:Connect(function(input)
+		if length <= 0 or (input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch) then return end
+		local function follow(point)
+			scrubbing = math.clamp((point.X - rail.AbsolutePosition.X) / rail.AbsoluteSize.X, 0, 1)
+		end
+		move(rail, "Size", at(270, 9), 0.2)
+		move(rail, "Position", at(70, 109.5), 0.2)
+		follow(input.Position)
+		dragging = { input = input, move = follow, done = function()
+			position, stamp = scrubbing * length, os.clock()
+			scrubbing = nil
+			move(rail, "Size", at(270, 6), 0.3)
+			move(rail, "Position", at(70, 111), 0.3)
+			command("PUT", "/seek?position_ms=" .. string.format("%d", math.floor(position * 1000)))
+		end }
+	end)
+
+	connect(RunService.RenderStepped, function()
+		if not groups.player.frame.Visible then return end
+		local at_ = scrubbing and scrubbing * length or now()
+		fill.Size = UDim2.new(length > 0 and at_ / length or 0, 0, 1, 0)
+		local left, right = clockText(at_), "-" .. clockText(length - at_)
+		if elapsed.Text ~= left then elapsed.Text = left end
+		if remaining.Text ~= right then remaining.Text = right end
+		for i, bar in ipairs(bars) do
+			local height = playing and 4 + 12 * math.abs(math.sin(clockTime * (4 + i * 1.1) + i * 1.9)) or 3
+			bar.Size = at(2.8, bar.Size.Y.Offset + (height - bar.Size.Y.Offset) * 0.3)
+		end
+	end)
+
+	task.spawn(function()
+		while running do
+			local wait = 1
+			if Spotify.available and Spotify.signedIn() then
+				local _, seconds = poll()
+				wait = seconds
+			end
+			local waited = 0
+			while running and waited < wait and not pollNow do waited = waited + task.wait(0.2) end
+			pollNow = false
+		end
+	end)
+
+	task.spawn(function()
+		while running do
+			task.wait(1)
+			if playing and not noticeText and not isBig() then subText.Text = string.format("%d fps", math.floor(1 / frameTime + 0.5)) end
+		end
+	end)
+
+	------------------------------------------------------------ signing in
+
+	local function drawConnect()
+		local ready = Spotify.hasClient()
+		SIZES.connect[2] = ready and 188 or 142
+		copy.Visible = ready
+		fieldBox.Position = at(24, ready and 132 or 86)
+		field.PlaceholderText = ready and "Then paste the page link here" or "Paste your Client ID"
+		status.Text = not Spotify.available and "This executor can't sign in (no request function)."
+			or ready and "Copy, open it in your browser, press Agree" or "From developer.spotify.com/dashboard"
+	end
+
+	tap(copy, function()
+		if not Spotify.available then return end
+		local link = Spotify.loginLink()
+		if type(setclipboard) == "function" and pcall(setclipboard, link) then
+			copyText.Text = "Copied"
+			status.Text = "Agree, then copy the page's link and come back"
+			later(1.6, function() copyText.Text = "Copy login link" end)
+		else
+			field.Text = link
+			status.Text = "Copy the link from the box below"
+		end
+	end)
+
+	field:GetPropertyChangedSignal("Text"):Connect(function()
+		local text = string.gsub(field.Text, "%s", "")
+		if busy or text == "" or not Spotify.available then return end
+		if not Spotify.hasClient() then
+			if #text == 32 and string.find(text, "^%w+$") then
+				Spotify.setClient(text)
+				field.Text = ""
+				drawConnect()
+				arrange()
+			end
+			return
+		end
+		if not string.find(text, "[?&]code=") and not string.find(text, "[?&]error=") then return end
+		busy = true
+		status.Text = "Signing in"
+		task.spawn(function()
+			local ok, reason = Spotify.finish(text)
+			local code
+			if ok then
+				code = poll()
+				if code == 403 then
+					ok, reason = false, "Add this account under User Management first."
+					Spotify.signOut()
+				end
+			end
+			if not running then return end
+			field.Text = ""
+			busy = false
+			if ok then
+				if mode == "connect" then setMode("player") end
+			else
+				status.Text = reason
+			end
+		end)
+	end)
+
+	------------------------------------------------------------ touch
+
+	local pressed, held
+	local function isPress(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+	touch.InputBegan:Connect(function(input)
+		if not isPress(input) then return end
+		local own = {}
+		pressed, held = own, false
+		if not isBig() then move(press, "Scale", 0.95, 0.2) end
+		later(0.36, function()
+			if pressed ~= own or isBig() then return end
+			held = true
+			move(press, "Scale", 1, 0.4, 0.6)
+			if Spotify.signedIn() then
+				setMode("player")
+				pollNow = true
+			else
+				drawConnect()
+				setMode("connect")
+			end
+		end)
+	end)
+	touch.InputEnded:Connect(function(input)
+		if not isPress(input) then return end
+		pressed = nil
+		move(press, "Scale", 1, 0.35, 0.6)
+	end)
+	tap(touch, function()
+		if held then
+			held = false
+		elseif mode == "connect" then
+			shrink()
+		elseif mode == "player" then
+			shrink()
+			if hidden then island.toggle() end
+		else
+			island.toggle()
+		end
+	end)
+	connect(UserInputService.InputBegan, function(input)
+		if mode ~= "player" or not isPress(input) then return end
+		local corner, size = body.AbsolutePosition, body.AbsoluteSize
+		local x, y = input.Position.X - corner.X, input.Position.Y - corner.Y
+		if x < 0 or y < 0 or x > size.X or y > size.Y then shrink() end
+	end)
+
+	function island.signOut()
+		Spotify.signOut()
+		playing = false
+		setTrack(nil)
+		paintControls()
+		shrink()
+		arrange()
+	end
+end
+buildIsland()
 
 ---------------------------------------------------------------- your own tabs
 
@@ -2247,11 +3042,12 @@ end
 
 function Hub:Tab(config) return addTab(config or {}) end
 function Hub:Notify(text, seconds) say(tostring(text), seconds or 2.4) end
-function Hub:Toggle() setCollapsed(not collapsed) end
+function Hub:Toggle() island.toggle() end
+function Hub:SpotifySignOut() island.signOut() end
 function Hub:Unload() unload() end
 env.IsnowHub = Hub
 
-tap(clock, function() setCollapsed(not collapsed) end)
+tap(clock, island.toggle)
 
 connect(UserInputService.InputBegan, function(input, processed)
 	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
@@ -2260,7 +3056,7 @@ connect(UserInputService.InputBegan, function(input, processed)
 		capturing = nil
 		callback(input.KeyCode.Name)
 	elseif not processed and input.KeyCode.Name == settings.ToggleKey then
-		setCollapsed(not collapsed)
+		island.toggle()
 	end
 end)
 
@@ -2288,7 +3084,7 @@ task.spawn(function()
 
 	message.Text = "Hey, " .. LocalPlayer.DisplayName .. "."
 	dockLayer:fade(1, 0.4)
-	moveDock(0, 0, WIDTH, 0.5, 0.8)
+	moveDock(0, 0, WIDTH, DOCK_HEIGHT, 0.5, 0.8)
 	task.wait(0.28)
 	messageLayer:fade(1, 0.3)
 	task.wait(0.5)
@@ -2309,6 +3105,7 @@ task.spawn(function()
 	items.Visible = true
 	clockLayer:fade(1, 0.3)
 	booted = true
+	island.enter()
 	for i, tab in ipairs(tabs) do
 		task.wait(0.09)
 		tab.button.Position = at(tab.center, DOCK_HEIGHT / 2 + 9)

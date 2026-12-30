@@ -15,11 +15,31 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/
 - **Player:** walk speed, jump power and field of view sliders, and a player list with Watch and Go to.
 - **Home:** frame rate, ping, players and the scripts you ran last.
 - **Settings:** hide patched scripts, keyless only, background blur, shortcut, storage and unload.
+- **Island:** the pill at the top. Tap it to hide the window and the dock, tap again to bring them back.
+  Hold it for the Spotify player.
+
+### Spotify
+
+The island shows and controls what plays in your Spotify app. It needs Spotify Premium and an executor with
+`request`. Make an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) with the
+redirect URI `http://127.0.0.1:8888/callback` and pass its Client ID once:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/src/Hub.lua"))({
+	SpotifyClientId = "your client id",
+})
+```
+
+Hold the island, copy the login link, agree in your browser, then paste the address of the page you land on.
+That page doesn't load, and that's expected. The login is kept in `IsnowHub/spotify.json`, so don't share that
+file. `getgenv().IsnowHub:SpotifySignOut()` signs out. The Client Secret is never used.
+
+### Your own tabs
 
 Add up to three tabs of your own with `Isnow:Tab({ Title, Icon, Description })`, then `Tab:Section`, `Button`,
 `Toggle`, `Slider`, `Dropdown` and `Input`. `Icon` takes any Solar icon name. See `example.lua`.
 
-`RightShift` or a tap on the clock hides the dock. `getgenv().IsnowHub.Unload()` removes it and puts your
+`RightShift`, the clock and the island all hide or show the hub. `getgenv().IsnowHub.Unload()` removes it and puts your
 speed, jump and camera back. Settings, icons and thumbnails are saved in the `IsnowHub` folder of your
 executor's workspace. Thumbnails that are not PNG or JPEG are converted through the public proxy
 [wsrv.nl](https://wsrv.nl). To load icons from somewhere else, pass
