@@ -2348,6 +2348,24 @@ local function buildMusic()
 		return name, extension and string.lower(extension)
 	end
 
+	-- "Artist - Song (Official Lyric Video) (1)" -> "Artist", "Song"
+	local function readName(name)
+		name = string.gsub(name, "%s*%(%d%)$", "")
+		name = string.gsub(name, "\226\128[\147\148]", "-")
+		local function label(text)
+			local low = string.lower(text)
+			for _, word in ipairs({ "official", "lyric", "video", "audio", "visuali" }) do
+				if string.find(low, word, 1, true) then return "" end
+			end
+			return nil
+		end
+		local short = string.gsub(string.gsub(name, "%b()", label), "%b[]", label)
+		short = string.gsub(string.gsub(short, "%s+", " "), "^%s*(.-)%s*$", "%1")
+		if short == "" then short = name end
+		local artist, title = string.match(short, "^(.-) %- (.+)$")
+		return title or short, artist or ""
+	end
+
 	-- names, sizes and addresses; the last good list is kept for when GitHub is out of reach
 	local function lookOnline()
 		if not owner or os.clock() - asked < 60 then return end
@@ -2388,17 +2406,25 @@ local function buildMusic()
 		end
 		local songs, known = {}, {}
 		for _, song in ipairs(Music.songs) do known[song.file.name] = song end
+		local kept = {}
 		for _, file in pairs(files) do
 			local name, extension = split(file.name)
 			if AUDIO[extension] then
-				local artist, title = string.match(name, "^(.-)%s+%-%s+(.+)$")
 				local song = known[file.name] or { id = "file:" .. file.name }
 				song.file = file
-				song.name, song.artist = title or name, artist or ""
-				table.insert(songs, song)
+				song.name, song.artist = readName(name)
+				-- the same song twice: keep the one listed before, then the one on the device, then the shorter name
+				local key = string.lower(song.artist .. "/" .. song.name)
+				local other = kept[key]
+				local function rank(one)
+					return (known[one.file.name] and 0 or 2) + (one.file.ready and 0 or 1) + #one.file.name / 1000
+				end
+				if not other or rank(song) < rank(other) then kept[key] = song end
 			end
 		end
-		table.sort(songs, function(a, b) return string.lower(a.file.name) < string.lower(b.file.name) end)
+		for _, song in pairs(kept) do table.insert(songs, song) end
+		local function order(song) return string.lower(song.artist == "" and song.name or song.artist .. " " .. song.name) end
+		table.sort(songs, function(a, b) return order(a) < order(b) end)
 		Music.songs = songs
 	end
 
