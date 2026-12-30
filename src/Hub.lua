@@ -243,6 +243,8 @@ local function create(class, props)
 	local object = Instance.new(class)
 	local parent, layer = props.Parent, props.Layer
 	if FADES[class] and class ~= "UIStroke" then object.BorderSizePixel = 0 end
+	-- touch screens draw Roblox's own scroll bar even at thickness 0
+	if class == "ScrollingFrame" then object.ScrollBarImageTransparency = 1 end
 	for key, value in pairs(props) do
 		if key ~= "Parent" and key ~= "Layer" then object[key] = value end
 	end
@@ -385,7 +387,7 @@ local ICON_NAMES = {
 	"house-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
 	"magnifier-linear", "arrow-right-linear", "heart-linear", "heart-bold",
 	"music-notes-bold", "bolt-bold", "play-bold", "pause-bold", "rewind-back-bold", "rewind-forward-bold",
-	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off",
+	"shuffle-linear", "repeat-linear", "playlist-bold", "volume-loud-bold", "volume-small-bold", "volume-off", "power-bold",
 }
 
 local function loadIcon(name)
@@ -2495,11 +2497,20 @@ local function buildIsland()
 	table.insert(corners, bodyCorner)
 	local press = create("UIScale", { Parent = body, Scale = 1 })
 
-	-- small second pill, for notices: icon and yellow title
+	-- small second pill: a notice beside the small island, the unload button beside the open one
 	local subLayer = newLayer(layer, 0)
 	setBase(sub, "BackgroundTransparency", 0)
 	icon(sub, "bolt-bold", 15, YELLOW, 14, 11.5, { Layer = subLayer })
 	local subText = write(sub, "", 13, FONT, YELLOW, 35, 0, 200, HEIGHT - 1, { Layer = subLayer })
+	local RED = Color3.fromRGB(255, 96, 96)
+	local powerLayer = newLayer(layer, 0)
+	local power = create("TextButton", {
+		Parent = sub, Layer = powerLayer, BackgroundTransparency = 1, AutoButtonColor = false, Text = "",
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = at(HEIGHT, HEIGHT), Visible = false, ZIndex = 2,
+	})
+	icon(power, "power-bold", 17, RED, 0, 0, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	feel(power, function() end, function() end, 0.84)
+	tap(power, function() unload() end)
 
 	-- the cover, blurred, lights the player from behind
 	local glowLayer = newLayer(layer, 0)
@@ -2642,15 +2653,19 @@ local function buildIsland()
 			subWidth = math.min(math.ceil(measure(text, 13, BOLD) * 1.12) + 50, WIDTH - 6 - size[1])
 			subText.Size = at(subWidth - 47, HEIGHT - 1)
 		end
-		local center = WIDTH / 2 - (text and (subWidth + 6) / 2 or 0)
+		local open = isBig()
+		local beside = open or text ~= nil
+		local center = WIDTH / 2 - (beside and (subWidth + 6) / 2 or 0)
 		subLayer:fade(text and 1 or 0, text and 0.36 or 0.14)
-		fadeBase(sub, "BackgroundTransparency", text and 0 or 1, text and 0.12 or 0.4)
+		power.Visible = open
+		powerLayer:fade(open and 1 or 0, open and 0.4 or 0.14)
+		fadeBase(sub, "BackgroundTransparency", beside and 0 or 1, beside and 0.12 or 0.4)
 		drive(body, "rect", { size[1], size[2], size[3] }, function(p)
 			rect = { p[1], p[2], p[3] }
 			body.Size = at(p[1], p[2])
 			for _, corner in ipairs(corners) do corner.CornerRadius = UDim.new(0, math.max(0, p[3])) end
 		end, { from = rect, response = response or 0.46, damping = damping or 0.74, epsilon = 0.05 })
-		drive(body, "place", { center, text and center + size[1] / 2 + 6 or center + size[1] / 2 - HEIGHT, subWidth }, function(p)
+		drive(body, "place", { center, beside and center + size[1] / 2 + 6 or center + size[1] / 2 - HEIGHT, subWidth }, function(p)
 			place = { p[1], p[2], p[3] }
 			body.Position = at(p[1], 0)
 			sub.Position, sub.Size = at(p[2], 0), at(p[3], HEIGHT)
@@ -3256,9 +3271,11 @@ local function buildIsland()
 	end)
 	connect(UserInputService.InputBegan, function(input)
 		if (mode ~= "player" and mode ~= "library") or not isPress(input) then return end
-		local corner, size = body.AbsolutePosition, body.AbsoluteSize
-		local x, y = input.Position.X - corner.X, input.Position.Y - corner.Y
-		if x < 0 or y < 0 or x > size.X or y > size.Y then shrink() end
+		for _, shape in ipairs({ body, sub }) do
+			local x, y = input.Position.X - shape.AbsolutePosition.X, input.Position.Y - shape.AbsolutePosition.Y
+			if x >= 0 and y >= 0 and x <= shape.AbsoluteSize.X and y <= shape.AbsoluteSize.Y then return end
+		end
+		shrink()
 	end)
 
 	function island.signOut()
