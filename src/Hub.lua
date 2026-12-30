@@ -2313,7 +2313,6 @@ local function buildMusic()
 	local PLACE = FOLDER .. "/music"
 	local owner, repo, branch, folder = string.match(options.Music or "IsnowDev7/Isnow/ui-library/music", "^([^/]+)/([^/]+)/([^/]+)/?(.*)$")
 	local AUDIO = { mp3 = true, ogg = true, wav = true, flac = true }
-	local PICTURE = { png = true, jpg = true, jpeg = true }
 	local Music = { songs = {}, available = hasAssets }
 	local online, asked = nil, -1000
 
@@ -2337,7 +2336,7 @@ local function buildMusic()
 			online = {}
 			for _, item in ipairs(found) do
 				local _, extension = split(tostring(item.name))
-				if item.type == "file" and item.download_url and (AUDIO[extension] or PICTURE[extension]) then
+				if item.type == "file" and item.download_url and AUDIO[extension] then
 					table.insert(online, { name = item.name, size = item.size, url = item.download_url })
 				end
 			end
@@ -2364,19 +2363,14 @@ local function buildMusic()
 				for _, path in ipairs(listfiles(PLACE)) do add(string.match(path, "([^/\\]+)$"), nil, nil, true) end
 			end)
 		end
-		local pictures, songs = {}, {}
-		for _, file in pairs(files) do
-			local name, extension = split(file.name)
-			if PICTURE[extension] then pictures[name] = file end
-		end
-		local known = {}
+		local songs, known = {}, {}
 		for _, song in ipairs(Music.songs) do known[song.file.name] = song end
 		for _, file in pairs(files) do
 			local name, extension = split(file.name)
 			if AUDIO[extension] then
 				local artist, title = string.match(name, "^(.-)%s+%-%s+(.+)$")
 				local song = known[file.name] or { id = "file:" .. file.name }
-				song.file, song.picture = file, pictures[name]
+				song.file = file
 				song.name, song.artist = title or name, artist or ""
 				table.insert(songs, song)
 			end
@@ -2385,7 +2379,7 @@ local function buildMusic()
 		Music.songs = songs
 	end
 
-	-- Yields. Returns something a Sound or an ImageLabel can use, or nil and why.
+	-- Yields. Returns something a Sound can use, or nil and why.
 	function Music.asset(file)
 		local path = PLACE .. "/" .. file.name
 		while file.busy do task.wait(0.1) end
@@ -2419,6 +2413,8 @@ local function buildIsland()
 	local HEIGHT, BIG = 38, 410
 	local SIZES = { rest = { 236, HEIGHT, 19 }, music = { 286, HEIGHT, 19 }, player = { BIG, 196, 42 }, connect = { BIG, 188, 42 }, library = { BIG, 200, 34 } }
 	local COVERS = { rest = { 8, 6, 26, 8 }, music = { 8, 6, 26, 9 }, player = { 24, 24, 66, 16 }, connect = { 8, 6, 26, 8 }, library = { 8, 6, 26, 8 } }
+	-- your own files have no cover, only a plain note
+	local NOTES = { rest = { 14, 9.5, 19, 0 }, music = { 14, 9.5, 19, 0 }, player = { 26, 32, 30, 0 }, connect = { 14, 9.5, 19, 0 }, library = { 14, 9.5, 19, 0 } }
 	local RIGHT = { TextXAlignment = Enum.TextXAlignment.Right }
 	local YELLOW = Color3.fromRGB(255, 204, 0)
 
@@ -2532,7 +2528,7 @@ local function buildIsland()
 	local artist = write(player, "", 14, FONT, gray(172), 132, 55, BIG - 158, 20, RIGHT)
 	local bars = {}
 	for i = 1, 5 do
-		bars[i] = box(player, 102 + (i - 1) * 4.4, 57, 2.8, 3, 1.4, 235)
+		bars[i] = box(player, 0, 57, 2.8, 3, 1.4, 235)
 		bars[i].AnchorPoint = Vector2.new(0, 0.5)
 	end
 	local elapsed = write(player, "0:00", 11, FONT, gray(160), 26, 107, 40, 14)
@@ -2610,7 +2606,7 @@ local function buildIsland()
 			body.Position = at(p[1], 0)
 			sub.Position, sub.Size = at(p[2], 0), at(p[3], HEIGHT)
 		end, { from = place, response = 0.44, damping = 0.78, epsilon = 0.05 })
-		local goal = COVERS[mode]
+		local goal = (track and track.file and NOTES or COVERS)[mode]
 		drive(cover, "rect", { goal[1], goal[2], goal[3], goal[4] }, setCover, { from = coverRect, response = 0.44, damping = 0.8, epsilon = 0.05 })
 	end
 
@@ -2728,13 +2724,6 @@ local function buildIsland()
 		later(3, function() if own == lineToken then resetArtist() end end)
 	end
 
-	-- songs without a cover get a color of their own
-	local function tint(name)
-		local seed = 0
-		for i = 1, #name do seed = (seed * 31 + string.byte(name, i)) % 360 end
-		return Color3.fromHSV(seed / 360, 0.5, 0.46)
-	end
-
 	local function setTrack(item)
 		if (item and item.id) == (track and track.id) then return end
 		track = item
@@ -2744,28 +2733,26 @@ local function buildIsland()
 		fadeBase(picture, "ImageTransparency", 1, 0.2)
 		fadeBase(note, "ImageTransparency", 0, 0.2)
 		fadeBase(glow, "ImageTransparency", 1, 0.3)
-		move(cover, "BackgroundColor3", item and tint(item.name) or gray(38), 0.3)
+		local plain = item ~= nil and item.file ~= nil
+		fadeBase(cover, "BackgroundTransparency", plain and 1 or 0, 0.2)
+		move(note, "Size", UDim2.fromScale(plain and 1 or 0.46, plain and 1 or 0.46), 0.3)
+		move(note, "ImageColor3", plain and TEXT or gray(150), 0.2)
+		for i, bar in ipairs(bars) do bar.Position = at((plain and 68 or 102) + (i - 1) * 4.4, plain and 47 or 57) end
 		local function draw(asset)
 			if not asset or track ~= item then return end
 			picture.Image = asset
 			fadeBase(picture, "ImageTransparency", 0, 0.35)
 			fadeBase(note, "ImageTransparency", 1, 0.2)
 		end
-		if item and item.picture then
-			task.spawn(function() draw((Music.asset(item.picture))) end)
-		end
-		if item and item.image then withThumbnail(item.image, draw) end
-		local light = item and (item.image or item.picture and item.picture.url)
-		if light then
-			withThumbnail("https://wsrv.nl/?w=96&h=96&blur=14&output=png&url=" .. HttpService:UrlEncode(light), function(asset)
+		if item and item.image then
+			withThumbnail(item.image, draw)
+			withThumbnail("https://wsrv.nl/?w=96&h=96&blur=14&output=png&url=" .. HttpService:UrlEncode(item.image), function(asset)
 				if not asset or track ~= item then return end
 				glow.Image = asset
 				fadeBase(glow, "ImageTransparency", 0.25, 0.7)
 			end)
 		end
-		if not isBig() then
-			if mode == small() then arrange() else shrink() end
-		end
+		if isBig() or mode == small() then arrange() else shrink() end
 	end
 
 	local function readItem(item)
@@ -3143,22 +3130,9 @@ local function buildIsland()
 			local target = hit(parent, 14, 2 + (i - 1) * 50, BIG - 28, 46, 16, on and 46 or 24)
 			feel(target, function() move(target, "BackgroundColor3", gray(on and 46 or 24), 0.2) end,
 				function() move(target, "BackgroundColor3", gray(on and 54 or 36), 0.2) end, 0.97)
-			local art = box(target, 7, 7, 32, 32, 9, 255)
-			art.BackgroundColor3 = tint(song.name)
-			icon(art, "music-notes-bold", 15, gray(235), 8.5, 8.5)
-			if song.picture and song.picture.ready then
-				local image = create("ImageLabel", {
-					Parent = art, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Crop, ImageTransparency = 0,
-				})
-				round(image, 9)
-				task.spawn(function()
-					local asset = Music.asset(song.picture)
-					if asset and image.Parent then image.Image = asset end
-				end)
-			end
 			local below = song.artist ~= ""
-			write(target, song.name, 14, FONT, TEXT, 50, below and 6 or 0, BIG - 170, below and 18 or 45)
-			if below then write(target, song.artist, 12, FONT, gray(160), 50, 24, BIG - 170, 15) end
+			write(target, song.name, 14, FONT, TEXT, 16, below and 6 or 0, BIG - 140, below and 18 or 45)
+			if below then write(target, song.artist, 12, FONT, gray(160), 16, 24, BIG - 140, 15) end
 			write(target, on and (playing and "Playing" or song.file.busy and "Downloading" or "Paused") or song.file.ready and "" or "Online",
 				12, FONT, on and playing and YELLOW or gray(140), BIG - 118, 0, 76, 45, RIGHT)
 			tap(target, function()

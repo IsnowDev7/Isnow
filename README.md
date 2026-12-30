@@ -22,7 +22,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/
 
 Put MP3, OGG, WAV or FLAC files in the [`music`](music) folder of this repo, or in `IsnowHub/music` on your
 device. The island lists both. Songs from GitHub are downloaded once, when you first play them. Name a file
-`Artist - Title.mp3` to show both, and add `Artist - Title.png` for a cover. To use another public folder, pass
+`Artist - Title.mp3` to show both. To use another public folder, pass
 `Music = "owner/repo/branch/folder"` next to `SpotifyClientId`.
 
 ### Spotify
