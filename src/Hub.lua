@@ -20,7 +20,9 @@ local env = type(getgenv) == "function" and getgenv() or _G
 if env.IsnowHub then pcall(env.IsnowHub.Unload) end
 
 local SITE = "https://scriptblox.com"
-local ASSET_BASE = options.AssetBase or "https://raw.githubusercontent.com/IsnowDev7/Isnow/main/assets/icons/"
+local REPO = "https://raw.githubusercontent.com/IsnowDev7/Isnow/"
+local ASSET_BASES = options.AssetBase and { options.AssetBase }
+	or { REPO .. "main/assets/icons/", REPO .. "ui-library/assets/icons/" }
 -- ScriptBlox serves many thumbnails as .webp; this proxy hands them back as PNG.
 local IMAGE_PROXY = "https://wsrv.nl/?w=480&h=270&fit=cover&output=png&url="
 local FOLDER = "IsnowHub"
@@ -28,12 +30,12 @@ local FOLDER = "IsnowHub"
 local WIDTH, DOCK_HEIGHT, GAP, MARGIN, PAD = 456, 58, 8, 12, 16
 local CARD_RADIUS = 28
 
-local REGULAR = Enum.Font.BuilderSans
-local MEDIUM = Enum.Font.BuilderSansMedium
+local REGULAR = Enum.Font.BuilderSansMedium
+local MEDIUM = Enum.Font.BuilderSansBold
 local BOLD = Enum.Font.BuilderSansBold
 
 local function gray(value) return Color3.fromRGB(value, value, value) end
-local TEXT, SOFT, MUTED = gray(244), gray(168), gray(132)
+local TEXT, SOFT, MUTED = gray(250), gray(178), gray(136)
 
 local running = true
 local connections = {} -- service signals only; instance signals end with the instance
@@ -55,7 +57,7 @@ local hasFiles = type(writefile) == "function" and type(readfile) == "function"
 	and type(isfile) == "function" and type(isfolder) == "function" and type(makefolder) == "function"
 local hasAssets = hasFiles and type(getcustomasset) == "function"
 
-local settings = { HidePatched = true, KeylessOnly = false, Blur = false, ToggleKey = "RightShift", Recent = {} }
+local settings = { HidePatched = true, KeylessOnly = false, Blur = false, ToggleKey = "RightShift", Recent = {}, Saved = {} }
 
 if hasFiles then
 	pcall(function()
@@ -374,12 +376,17 @@ end
 local icons = {}
 local iconUsers = {}
 local ICON_NAMES = {
-	"home-smile-angle-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
-	"magnifier-linear", "arrow-right-linear",
+	"house-bold", "user-rounded-bold", "code-square-bold", "settings-bold",
+	"magnifier-linear", "arrow-right-linear", "heart-linear", "heart-bold",
 }
 
 local function loadIcon(name)
-	icons[name] = assetFrom(FOLDER .. "/" .. name, function() return httpGet(ASSET_BASE .. name .. ".png") end) or ""
+	icons[name] = assetFrom(FOLDER .. "/" .. name, function()
+		for _, address in ipairs(ASSET_BASES) do
+			local data = httpGet(address .. name .. ".png")
+			if data and imageKind(data) then return data end
+		end
+	end) or ""
 	for _, image in ipairs(iconUsers[name] or {}) do image.Image = icons[name] end
 	iconUsers[name] = nil
 end
@@ -601,7 +608,7 @@ local root = create("Frame", {
 local rootScale = create("UIScale", { Parent = root, Scale = 1 })
 
 -- shadow + rounded body with a lit rim, shared by the dock and the card
-local function shell(layer, radius, zIndex, top, bottom)
+local function shell(layer, radius, zIndex, top, middle, bottom, rimTop)
 	local shadow = {}
 	for i = 1, 8 do
 		shadow[i] = create("Frame", {
@@ -615,9 +622,14 @@ local function shell(layer, radius, zIndex, top, bottom)
 		BackgroundColor3 = gray(255),
 	})
 	round(body, radius)
-	ramp(body, top, bottom)
-	local rim = stroke(body, 0.82)
-	ramp(rim, 110, 255)
+	create("UIGradient", {
+		Parent = body, Rotation = 90, Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, gray(top)), ColorSequenceKeypoint.new(0.62, gray(middle)),
+			ColorSequenceKeypoint.new(1, gray(bottom)),
+		}),
+	})
+	local rim = stroke(body, 0.78)
+	ramp(rim, rimTop, 255)
 	return {
 		body = body,
 		place = function(x, y, w, h)
@@ -632,8 +644,8 @@ end
 
 local dockLayer = newLayer(base, 0)
 local cardLayer = newLayer(base, 0)
-local cardShell = shell(cardLayer, CARD_RADIUS, 1, 10, 22)
-local dockShell = shell(dockLayer, DOCK_HEIGHT / 2, 3, 27, 8)
+local cardShell = shell(cardLayer, CARD_RADIUS, 1, 8, 9, 24, 90)
+local dockShell = shell(dockLayer, DOCK_HEIGHT / 2, 3, 27, 12, 6, 255)
 local dockBody, cardBody = dockShell.body, cardShell.body
 cardBody.Visible = false
 
@@ -688,8 +700,20 @@ local function skeleton(parent, x, y, w, h, radius)
 	return bone
 end
 
+local dragging
+connect(UserInputService.InputChanged, function(input)
+	if dragging and (input == dragging.input or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		dragging.move(input.Position)
+	end
+end)
+connect(UserInputService.InputEnded, function(input)
+	if dragging and (input == dragging.input or input.UserInputType == Enum.UserInputType.MouseButton1) then dragging = nil end
+end)
+
+local frameTime = 1 / 60
 local clockTime = 0
 connect(RunService.RenderStepped, function(dt)
+	frameTime = frameTime + (dt - frameTime) * 0.05
 	dt = math.min(dt, 0.1)
 	clockTime = clockTime + dt
 	stepSprings(dt)
@@ -724,22 +748,22 @@ local items = create("Frame", {
 	Parent = dockBody, Layer = itemsLayer, BackgroundTransparency = 1, Size = at(WIDTH, DOCK_HEIGHT), Visible = false,
 })
 local messageLayer = newLayer(dockLayer, 0)
-local message = write(dockBody, "", 14, MEDIUM, TEXT, 21, 0, WIDTH - 70, DOCK_HEIGHT, { Layer = messageLayer })
+local message = write(dockBody, "", 16, MEDIUM, TEXT, 22, 0, WIDTH - 70, DOCK_HEIGHT, { Layer = messageLayer })
 local dockSpinner = spinner(dockBody, 15, WIDTH - 38, (DOCK_HEIGHT - 15) / 2)
 
 local clockLayer = newLayer(itemsLayer, 0)
 local clock = create("TextButton", {
 	Parent = items, Layer = clockLayer, BackgroundTransparency = 1, AutoButtonColor = false,
-	Font = MEDIUM, TextSize = 14, TextColor3 = TEXT, Text = os.date("%H:%M"),
-	Position = at(8, 0), Size = at(62, DOCK_HEIGHT),
+	Font = MEDIUM, TextSize = 18, TextColor3 = TEXT, Text = os.date("%H:%M"),
+	Position = at(8, 0), Size = at(64, DOCK_HEIGHT),
 })
 
 local avatarLayer = newLayer(itemsLayer, 0)
 local avatar = create("ImageLabel", {
-	Parent = items, Layer = avatarLayer, BackgroundColor3 = gray(34), Position = at(WIDTH - 46, 13), Size = at(32, 32),
+	Parent = items, Layer = avatarLayer, BackgroundColor3 = gray(34), Position = at(WIDTH - 48, 12), Size = at(34, 34),
 	Image = "rbxthumb://type=AvatarHeadShot&id=" .. LocalPlayer.UserId .. "&w=150&h=150",
 })
-round(avatar, 16)
+round(avatar, 17)
 
 local function setDock(p) dockShell.place(p[1], p[2], p[3], DOCK_HEIGHT) end
 local dockRect = { 0, 90, WIDTH }
@@ -752,17 +776,17 @@ local function moveDock(x, y, w, response, damping)
 end
 
 local tabs = {
-	{ icon = "home-smile-angle-bold", name = "Home", blurb = "Where you are, and what you ran last." },
-	{ icon = "user-rounded-bold", name = "Player", blurb = "Your account in this server." },
+	{ icon = "house-bold", name = "Home", blurb = "Frame rate, ping and what you ran last." },
+	{ icon = "user-rounded-bold", name = "Player", blurb = "Speed, jump, camera and everyone in here." },
 	{ icon = "code-square-bold", name = "Scripts", blurb = "Search ScriptBlox and run what you find." },
 	{ icon = "settings-bold", name = "Settings", blurb = "Search filters, shortcut and storage." },
 }
 local activeTab
 
 local function layoutTabs(response)
-	local x = 78
+	local x = 80
 	for i, tab in ipairs(tabs) do
-		local w = i == activeTab and 63 or 39
+		local w = i == activeTab and 62 or 38
 		tab.center = x + w / 2
 		if response then
 			move(tab.button, "Position", at(tab.center, DOCK_HEIGHT / 2), response, 0.86)
@@ -776,9 +800,9 @@ end
 
 local function paintTab(i, hovered)
 	local tab, on = tabs[i], i == activeTab
-	move(tab.button, "BackgroundColor3", gray(on and 86 or hovered and 52 or 36), 0.22)
-	move(tab.image, "ImageColor3", gray((on or hovered) and 255 or 160), 0.22)
-	fadeBase(tab.rim, "Transparency", on and 0.62 or 0.88, 0.22)
+	move(tab.button, "BackgroundColor3", gray(on and 84 or hovered and 52 or 33), 0.22)
+	move(tab.image, "ImageColor3", gray((on or hovered) and 255 or 172), 0.22)
+	fadeBase(tab.rim, "Transparency", on and 0.35 or 0.88, 0.22)
 end
 
 for i, tab in ipairs(tabs) do
@@ -788,10 +812,10 @@ for i, tab in ipairs(tabs) do
 		AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = gray(36),
 	})
 	round(tab.button, 16)
-	ramp(tab.button, 255, 170)
+	ramp(tab.button, 255, 112)
 	tab.rim = stroke(tab.button, 0.88)
-	ramp(tab.rim, 255, 120)
-	tab.image = icon(tab.button, tab.icon, 18, gray(160), 0, 0, {
+	ramp(tab.rim, 255, 60)
+	tab.image = icon(tab.button, tab.icon, 20, gray(172), 0, 0, {
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 	})
 	feel(tab.button, function() paintTab(i) end, function() paintTab(i, true) end, 0.92)
@@ -841,8 +865,8 @@ end
 local function resizeCard(height)
 	card.height = height
 	if not card.open then return end
-	card.pinned = false
-	moveCard(0, -GAP - height, WIDTH, height, 0.42)
+	card.pinned = card.opening == true
+	moveCard(0, -GAP - height, WIDTH, height, 0.42, function() card.opening = false end)
 end
 
 local function newPage(height)
@@ -924,23 +948,23 @@ local PAGES = {}
 
 local function introPage(i)
 	local tab = tabs[i]
-	local page = newPage(150)
-	icon(page.root, tab.icon, 18, TEXT, 24, 45)
-	write(page.root, tab.name, 17, BOLD, TEXT, 50, 42, 300, 24)
-	write(page.root, tab.blurb, 13, REGULAR, SOFT, 24, 68, 300, 20)
-	local go = hit(page.root, WIDTH - PAD - 66, 150 - PAD - 32, 66, 32, 16, 36)
+	local page = newPage(172)
+	icon(page.root, tab.icon, 20, TEXT, 26, 58)
+	write(page.root, tab.name, 18, BOLD, TEXT, 54, 56, 300, 24)
+	write(page.root, tab.blurb, 14, REGULAR, SOFT, 26, 84, 320, 20)
+	local go = hit(page.root, WIDTH - PAD - 64, 172 - PAD - 32, 64, 32, 16, 36)
 	ramp(go, 255, 190)
 	stroke(go, 0.88)
-	local text = write(go, "Go", 13, MEDIUM, gray(214), 15, 0, 22, 32)
-	local arrow = icon(go, "arrow-right-linear", 13, gray(214), 37, 9.5)
+	local text = write(go, "Go", 14, MEDIUM, gray(214), 14, 0, 22, 31)
+	local arrow = icon(go, "arrow-right-linear", 14, gray(214), 36, 9.5)
 	feel(go, function()
 		move(go, "BackgroundColor3", gray(36), 0.2)
 		move(text, "TextColor3", gray(214), 0.2)
-		move(arrow, "Position", at(37, 9.5), 0.3)
+		move(arrow, "Position", at(36, 9.5), 0.3)
 	end, function()
 		move(go, "BackgroundColor3", gray(58), 0.2)
 		move(text, "TextColor3", TEXT, 0.2)
-		move(arrow, "Position", at(40, 9.5), 0.3, 0.6)
+		move(arrow, "Position", at(39, 9.5), 0.3, 0.6)
 	end)
 	tap(go, function()
 		tab.entered = true
@@ -973,7 +997,7 @@ local function selectTab(i)
 		end
 		currentPage = nil
 	end
-	card.open, card.pinned, card.height = true, true, page.height
+	card.open, card.opening, card.pinned, card.height = true, true, true, page.height
 	cardBody.Visible = true
 	currentPage = page
 	page.live = true
@@ -986,13 +1010,22 @@ local function selectTab(i)
 	end
 	cardLayer:fade(1, 0.24)
 	page.layer:fade(1, 0.44)
-	moveCard(0, -GAP - page.height, WIDTH, page.height, 0.44)
+	moveCard(0, -GAP - page.height, WIDTH, page.height, 0.44, function() card.opening = false end)
 	setBlur(true)
 end
 
 for i, tab in ipairs(tabs) do
 	tap(tab.button, function() selectTab(i) end)
 end
+
+local portraitHit = create("TextButton", {
+	Parent = items, BackgroundTransparency = 1, AutoButtonColor = false, Text = "",
+	Position = avatar.Position, Size = avatar.Size,
+})
+tap(portraitHit, function()
+	tabs[2].entered = true
+	selectTab(2)
+end)
 
 ---------------------------------------------------------------- shared pieces
 
@@ -1031,8 +1064,8 @@ local function scriptRow(parent, script, x, y, w, guard)
 	local thumb = thumbnail(target, 9, 8, 57, 32, 8, script.image)
 	local list, tagsWidth = tagsOf(script)
 	local room = w - 76 - 12 - tagsWidth - 4
-	local titleWidth = math.min(room, measure(script.title, 13, MEDIUM))
-	write(target, script.title, 13, MEDIUM, TEXT, 76, 7, titleWidth, 18)
+	local titleWidth = math.min(room, measure(script.title, 14, MEDIUM))
+	write(target, script.title, 14, MEDIUM, TEXT, 76, 6, titleWidth, 19)
 	drawTags(target, list, 76 + titleWidth + 6, 8)
 	write(target, joined(viewsText(script), ageText(script), script.place), 12, REGULAR, MUTED, 76, 25, w - 88, 16)
 	feel(target, function() fadeBase(target, "BackgroundTransparency", 1) end,
@@ -1049,9 +1082,9 @@ end
 
 local function textButton(parent, text, x, y, w, primary, callback, guard)
 	local target = hit(parent, x, y, w, 34, 17, primary and 48 or 30)
-	ramp(target, 255, 190)
-	stroke(target, primary and 0.8 or 0.9)
-	local label = write(target, text, 13, MEDIUM, primary and TEXT or gray(200), 0, 0, w, 33, {
+	ramp(target, 255, 170)
+	stroke(target, primary and 0.76 or 0.9)
+	local label = write(target, text, 14, MEDIUM, primary and TEXT or gray(200), 0, 0, w, 33, {
 		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 	feel(target, function() move(target, "BackgroundColor3", gray(primary and 48 or 30), 0.2) end,
@@ -1066,6 +1099,70 @@ local function tile(parent, x, y, w, caption, value)
 	local label = write(frame, value, 16, MEDIUM, TEXT, 13, 9, w - 20, 22)
 	write(frame, caption, 12, REGULAR, MUTED, 13, 31, w - 20, 16)
 	return label
+end
+
+---------------------------------------------------------------- saved
+
+local pinsLayer = newLayer(itemsLayer, 0)
+local pins = create("Frame", { Parent = items, Layer = pinsLayer, BackgroundTransparency = 1, Size = at(WIDTH, DOCK_HEIGHT) })
+local pinned = {}
+
+local function savedIndex(script)
+	for i, saved in ipairs(settings.Saved) do
+		if saved.slug == script.slug then return i end
+	end
+end
+
+-- the newest three saved scripts sit in the dock, one tap from their page
+local function drawPins()
+	local wanted = {}
+	for i = 1, math.min(3, #settings.Saved) do wanted[settings.Saved[i].slug] = i end
+	for slug, pin in pairs(pinned) do
+		if not wanted[slug] then
+			pinned[slug] = nil
+			pin.layer:fade(0, 0.2, function()
+				pin.layer:drop()
+				pin.button:Destroy()
+			end)
+		end
+	end
+	for slug, i in pairs(wanted) do
+		local x = WIDTH - 60 - i * 40 + 17
+		if pinned[slug] then
+			move(pinned[slug].button, "Position", at(x, DOCK_HEIGHT / 2), 0.4, 0.8)
+		else
+			local script = settings.Saved[i]
+			local layer = newLayer(pinsLayer, 0)
+			local target = create("TextButton", {
+				Parent = pins, Layer = layer, AutoButtonColor = false, Text = "", BackgroundTransparency = 1,
+				AnchorPoint = Vector2.new(0.5, 0.5), Position = at(x, DOCK_HEIGHT / 2 + 14), Size = at(34, 34),
+			})
+			local thumb = thumbnail(target, 0, 0, 34, 34, 11, script.image)
+			local rim = stroke(thumb, 0.84)
+			feel(target, function() fadeBase(rim, "Transparency", 0.84) end, function() fadeBase(rim, "Transparency", 0.4) end, 0.9)
+			tap(target, function()
+				tabs[3].entered = true
+				if activeTab ~= 3 then selectTab(3) end
+				if currentPage and currentPage.slug == script.slug then return end
+				openDetail(script, thumb)
+			end)
+			pinned[slug] = { button = target, layer = layer }
+			layer:fade(1, 0.3)
+			move(target, "Position", at(x, DOCK_HEIGHT / 2), 0.45, 0.65)
+		end
+	end
+end
+
+local function toggleSaved(script)
+	local index = savedIndex(script)
+	if index then
+		table.remove(settings.Saved, index)
+	else
+		table.insert(settings.Saved, 1, script)
+	end
+	saveSettings()
+	drawPins()
+	return not index
 end
 
 ---------------------------------------------------------------- running
@@ -1103,8 +1200,10 @@ end
 ---------------------------------------------------------------- detail
 
 openDetail = function(script, source)
-	local back = currentPage
+	-- Home is rebuilt on the way back; the scripts page is kept as it was
+	local back = currentPage.slug and currentPage.back or currentPage
 	local page = newPage(220)
+	page.back = back
 	local rootFrame = page.root
 
 	-- the thumbnail you tapped flies to its place on the next page
@@ -1150,14 +1249,38 @@ openDetail = function(script, source)
 		end)
 	end
 
-	textButton(rootFrame, "Cancel", WIDTH - PAD - 118 - 8 - 76, 170, 76, false, function()
-		leave()
-		showPage(back, 0, 0)
+	local saved = savedIndex(script) ~= nil
+	local save, hollow, full
+	save = textButton(rootFrame, saved and "Saved" or "Save", PAD, 170, 88, false, function()
+		saved = toggleSaved(script)
+		save.Text = saved and "Saved" or "Save"
+		fadeBase(full, "ImageTransparency", saved and 0 or 1, 0.2)
+		fadeBase(hollow, "ImageTransparency", saved and 1 or 0, 0.2)
+		full.Size, full.Position = at(9, 9), at(19, 12.5)
+		move(full, "Size", at(17, 17), 0.4, 0.45)
+		move(full, "Position", at(15, 8.5), 0.4, 0.45)
 	end, page)
-	textButton(rootFrame, "Run script", WIDTH - PAD - 118, 170, 118, true, function()
+	save.Position, save.TextXAlignment = at(38, 0), Enum.TextXAlignment.Left
+	hollow = icon(save.Parent, "heart-linear", 17, TEXT, 15, 8.5, { ImageTransparency = saved and 1 or 0 })
+	full = icon(save.Parent, "heart-bold", 17, TEXT, 15, 8.5, { ImageTransparency = saved and 0 or 1 })
+
+	local cancel = create("TextButton", {
+		Parent = rootFrame, BackgroundTransparency = 1, AutoButtonColor = false, Font = MEDIUM, TextSize = 14,
+		TextColor3 = SOFT, Text = "Cancel", AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = at(WIDTH - PAD - 132 - 42, 186.5), Size = at(72, 34),
+	})
+	feel(cancel, function() move(cancel, "TextColor3", SOFT, 0.2) end, function() move(cancel, "TextColor3", TEXT, 0.2) end)
+	tap(cancel, function()
+		leave()
+		showPage(back.keep and back or PAGES.Home(), 0, 0)
+	end, page)
+	local run = textButton(rootFrame, "Run script", WIDTH - PAD - 124, 170, 124, true, function()
 		runScript(script)
 	end, page)
+	run.Position, run.TextXAlignment = at(18, 0), Enum.TextXAlignment.Left
+	icon(run.Parent, "arrow-right-linear", 14, TEXT, 18 + measure("Run script", 14, MEDIUM) + 6, 10)
 
+	page.slug = script.slug
 	page.hero = { layer = heroLayer, frame = hero }
 	showPage(page, 0, 14)
 
@@ -1272,55 +1395,90 @@ local function buildScripts()
 		tap(target, function() openDetail(script, thumb) end, guard)
 	end
 
-	browse = function()
+	-- "This game" falls back to "Popular" when ScriptBlox has nothing for it
+	local FEEDS = { "This game", "Popular", "Saved" }
+	local feed
+
+	local function fetchFeed(name)
+		if name == "Saved" then return settings.Saved end
+		local first = name == "Popular" and { "universal", 1 } or { "placeId", game.PlaceId }
+		local data, problem = api("fetch", filtered({ first, { "sortBy", "views" }, { "max", 12 } }))
+		return data and listOf(data) or {}, problem
+	end
+
+	browse = function(wanted)
 		mode, token = "browse", token + 1
 		local mine = token
+		wanted = type(wanted) == "string" and wanted or feed
 		busy(false)
 		countLayer:fade(0, 0.15)
-		local label, holder, bones
-		setBody(232, function(frame, guard)
-			label = write(frame, "Popular", 12, REGULAR, MUTED, PAD + 5, 62, 300, 18)
-			setBase(label, "TextTransparency", 1)
+		local holder, bones, chips = nil, nil, {}
+		local function paint(name)
+			for _, chip in ipairs(chips) do
+				local on = chip.name == name
+				move(chip.button, "BackgroundColor3", gray(on and 236 or 26), 0.22)
+				move(chip.label, "TextColor3", gray(on and 14 or 176), 0.22)
+			end
+		end
+		setBody(250, function(frame, guard)
+			local x = PAD
+			for _, name in ipairs(FEEDS) do
+				local w = measure(name, 13, MEDIUM) + 24
+				local chip = hit(frame, x, 64, w, 27, 13.5, 26)
+				local label = write(chip, name, 13, MEDIUM, gray(176), 0, 0, w, 26, {
+					TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.None,
+				})
+				feel(chip, function() end, function() end, 0.94)
+				tap(chip, function()
+					if feed ~= name then browse(name) end
+				end, guard)
+				table.insert(chips, { name = name, button = chip, label = label })
+				x = x + w + 6
+			end
 			bones = newLayer(layerOf[frame], 1)
-			holder = create("Frame", { Parent = frame, Layer = bones, BackgroundTransparency = 1, Size = at(WIDTH, 232) })
-			for i = 0, 2 do
-				local x = PAD + i * 140
-				box(holder, x, 88, 132, 126, 18, 20)
-				skeleton(holder, x + 7, 95, 118, 66, 12)
-				skeleton(holder, x + 11, 172, 92, 8, 4)
-				skeleton(holder, x + 11, 190, 58, 7, 3.5)
+			holder = create("Frame", { Parent = frame, Layer = bones, BackgroundTransparency = 1, Size = at(WIDTH, 250) })
+			for i = 0, 3 do
+				local left = PAD + i * 140
+				box(holder, left, 106, 132, 126, 18, 20)
+				skeleton(holder, left + 7, 113, 118, 66, 12)
+				skeleton(holder, left + 11, 190, 92, 8, 4)
+				skeleton(holder, left + 11, 208, 58, 7, 3.5)
 			end
 		end)
+		if wanted then paint(wanted) end
 		local frame, guard = body.root, body
 		task.spawn(function()
-			local heading = "For this game"
-			local data, problem
-			if game.PlaceId > 0 then
-				data = api("fetch", filtered({ { "placeId", game.PlaceId }, { "sortBy", "views" }, { "max", 9 } }))
-			end
-			local scripts = data and listOf(data) or {}
-			if #scripts == 0 then
-				heading = "Popular everywhere"
-				data, problem = api("fetch", filtered({ { "universal", 1 }, { "sortBy", "views" }, { "max", 9 } }))
-				scripts = data and listOf(data) or {}
+			local name = wanted or (game.PlaceId > 0 and "This game" or "Popular")
+			local scripts, problem = fetchFeed(name)
+			if #scripts == 0 and not wanted and name == "This game" then
+				name = "Popular"
+				scripts, problem = fetchFeed(name)
 			end
 			if not running or mine ~= token then return end
-			if #scripts == 0 then
-				return notice(problem or "Nothing here with your current filters.", browse)
-			end
-			label.Text = heading
-			fadeBase(label, "TextTransparency", 0, 0.3)
+			feed = name
+			paint(name)
 			bones:fade(0, 0.25, function()
 				bones:drop()
 				holder:Destroy()
 			end)
+			if #scripts == 0 then
+				local group = reveal(frame, 0.05)
+				write(group, problem or name == "Saved" and "Tap the heart on a script to keep it here."
+					or "Nothing here with your current filters.", 14, REGULAR, SOFT, PAD, 150, WIDTH - PAD * 2, 20, {
+					TextXAlignment = Enum.TextXAlignment.Center,
+				})
+				if problem then
+					textButton(group, "Try again", WIDTH / 2 - 56, 180, 112, false, function() browse(name) end, guard)
+				end
+				return
+			end
 			local strip = create("ScrollingFrame", {
-				Parent = frame, BackgroundTransparency = 1, Position = at(0, 84), Size = at(WIDTH, 134),
+				Parent = frame, BackgroundTransparency = 1, Position = at(0, 102), Size = at(WIDTH, 134),
 				CanvasSize = at(PAD * 2 + #scripts * 140 - 8, 0), ScrollBarThickness = 0,
 				ScrollingDirection = Enum.ScrollingDirection.X,
 			})
 			for i, script in ipairs(scripts) do
-				gridCard(reveal(strip, math.min(i - 1, 4) * 0.06, 14), script, PAD + (i - 1) * 140, guard)
+				gridCard(reveal(strip, math.min(i - 1, 4) * 0.055, 16), script, PAD + (i - 1) * 140, guard)
 			end
 		end)
 	end
@@ -1464,7 +1622,7 @@ local function buildScripts()
 				local top = hit(reveal(frame, 0.02), PAD, 84, WIDTH - PAD * 2, 77, 20, 26)
 				local topRim = stroke(top, 0.92)
 				local thumb = thumbnail(top, 12, 12, 94, 53, 10, best.image)
-				write(top, best.title, 14, BOLD, TEXT, 120, 11, WIDTH - PAD * 2 - 134, 19)
+				write(top, best.title, 15, BOLD, TEXT, 120, 11, WIDTH - PAD * 2 - 134, 19)
 				write(top, joined(viewsText(best), ageText(best), best.place), 12, REGULAR, MUTED, 120, 30, WIDTH - PAD * 2 - 134, 16)
 				drawTags(top, (tagsOf(best)), 120, 50)
 				feel(top, function()
@@ -1493,7 +1651,7 @@ local function buildScripts()
 				end
 				local upper = curtain(192, 22, 16)
 				setBase(upper, "BackgroundTransparency", 1)
-				curtain(height - 60, 60, 22, true)
+				curtain(height - 60, 60, 23, true)
 				local thumbBar = box(frame, WIDTH - 5, 194, 2, 30, 1, 90)
 
 				local shown = 0
@@ -1546,7 +1704,7 @@ local function buildScripts()
 		local query = clean(input.Text)
 		if query == typed then return end
 		typed = query
-		if query == "" then browse() else suggest(query) end
+		if query == "" then browse(feed) else suggest(query) end
 	end)
 	input.Focused:Connect(function()
 		fadeBase(barRim, "Transparency", 0.8)
@@ -1559,7 +1717,7 @@ local function buildScripts()
 	end)
 
 	page.refresh = function()
-		if typed == "" then browse() else results(typed) end
+		if typed == "" then browse(feed) else results(typed) end
 	end
 	browse()
 	return page
@@ -1574,28 +1732,35 @@ end
 
 local startedAt = os.time()
 local placeName
+local WARN = Color3.fromRGB(255, 186, 92)
 
 PAGES.Home = function()
 	local recent = settings.Recent
-	local page = newPage(148 + math.max(#recent * 50, 36) + 8)
-	local heading = write(page.root, placeName or "This game", 17, BOLD, TEXT, PAD + 5, 18, WIDTH - PAD * 2 - 10, 22)
+	local page = newPage(150 + math.max(#recent * 50, 36) + 8)
+	local heading = write(page.root, placeName or "This game", 18, BOLD, TEXT, PAD + 5, 17, 280, 24)
+	local session = write(page.root, "", 13, REGULAR, MUTED, WIDTH - PAD - 125, 18, 120, 22, {
+		TextXAlignment = Enum.TextXAlignment.Right,
+	})
 	local w = (WIDTH - PAD * 2 - 16) / 3
-	local people = tile(page.root, PAD, 52, w, "Players", "")
-	local ping = tile(page.root, PAD + w + 8, 52, w, "Ping", "")
-	local session = tile(page.root, PAD + (w + 8) * 2, 52, w, "Session", "")
+	local rate = tile(page.root, PAD, 54, w, "Frame rate", "")
+	local ping = tile(page.root, PAD + w + 8, 54, w, "Ping", "")
+	local people = tile(page.root, PAD + (w + 8) * 2, 54, w, "Players", "")
 	page.tick = function()
+		local fps, delay = math.floor(1 / frameTime + 0.5), math.floor(LocalPlayer:GetNetworkPing() * 1000 + 0.5)
+		rate.Text, ping.Text = string.format("%d fps", fps), string.format("%d ms", delay)
+		move(rate, "TextColor3", fps < 30 and WARN or TEXT, 0.3)
+		move(ping, "TextColor3", delay > 200 and WARN or TEXT, 0.3)
 		people.Text = #Players:GetPlayers() .. " / " .. Players.MaxPlayers
-		ping.Text = string.format("%d ms", math.floor(LocalPlayer:GetNetworkPing() * 1000 + 0.5))
 		local seconds = os.time() - startedAt
-		session.Text = string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+		session.Text = string.format("%d:%02d here", math.floor(seconds / 60), seconds % 60)
 	end
 	page.tick()
-	write(page.root, "Recently run", 12, REGULAR, MUTED, PAD + 5, 122, 200, 18)
+	write(page.root, "Recently run", 12, REGULAR, MUTED, PAD + 5, 124, 200, 18)
 	if #recent == 0 then
-		write(page.root, "Scripts you run show up here.", 13, REGULAR, SOFT, PAD + 5, 146, 300, 20)
+		write(page.root, "Scripts you run show up here.", 14, REGULAR, SOFT, PAD + 5, 148, 300, 20)
 	end
 	for i, script in ipairs(recent) do
-		scriptRow(reveal(page.root, 0.05 + i * 0.05), script, 8, 144 + (i - 1) * 50, WIDTH - 16, page)
+		scriptRow(reveal(page.root, 0.05 + i * 0.05), script, 8, 146 + (i - 1) * 50, WIDTH - 16, page)
 	end
 	if not placeName then
 		task.spawn(function()
@@ -1611,37 +1776,186 @@ end
 
 ---------------------------------------------------------------- player
 
-PAGES.Player = function()
-	local page = newPage(202)
-	local portrait = create("ImageLabel", {
-		Parent = page.root, BackgroundColor3 = gray(34), Position = at(PAD + 2, PAD), Size = at(56, 56), Image = avatar.Image,
-	})
-	round(portrait, 28)
-	write(page.root, LocalPlayer.DisplayName, 17, BOLD, TEXT, 88, 22, 240, 22)
-	write(page.root, "@" .. LocalPlayer.Name, 13, REGULAR, MUTED, 88, 44, 240, 18)
-	local w = (WIDTH - PAD * 2 - 16) / 3
-	local age = LocalPlayer.AccountAge
-	tile(page.root, PAD, 86, w, "Account age", age >= 365 and string.format("%.1f years", age / 365) or age .. (age == 1 and " day" or " days"))
-	tile(page.root, PAD + w + 8, 86, w, "User ID", tostring(LocalPlayer.UserId))
-	local health = tile(page.root, PAD + (w + 8) * 2, 86, w, "Health", "")
-	page.tick = function()
-		local character = LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		health.Text = humanoid and string.format("%d / %d", math.floor(humanoid.Health + 0.5), math.floor(humanoid.MaxHealth + 0.5)) or "None"
+local tweaks, originals = {}, {}
+local watching
+
+local function humanoidOf(player)
+	local character = player.Character
+	return character and character:FindFirstChildOfClass("Humanoid")
+end
+
+local function holderOf(property)
+	return property == "FieldOfView" and workspace.CurrentCamera or humanoidOf(LocalPlayer)
+end
+
+local function readTweak(property, fallback)
+	local holder = holderOf(property)
+	return tweaks[property] or holder and holder[property] or fallback
+end
+
+local function setTweak(property, value)
+	local holder = holderOf(property)
+	tweaks[property] = value
+	if not holder then return end
+	if originals[property] == nil then originals[property] = holder[property] end
+	if property == "JumpPower" then holder.UseJumpPower = true end
+	holder[property] = value
+end
+
+local function watch(player)
+	watching = player
+	local target = humanoidOf(player or LocalPlayer)
+	if target then workspace.CurrentCamera.CameraSubject = target end
+end
+
+local function resetTweaks()
+	for property, value in pairs(originals) do
+		local holder = holderOf(property)
+		if holder then holder[property] = value end
 	end
-	page.tick()
+	tweaks, originals = {}, {}
+end
+
+connect(LocalPlayer.CharacterAdded, function(character)
+	character:WaitForChild("Humanoid", 10)
+	for property, value in pairs(tweaks) do setTweak(property, value) end
+end)
+
+-- the whole bar is the slider, so it is easy to grab on a phone
+local function slider(parent, y, title, property, low, high, fallback, guard)
+	local w = WIDTH - PAD * 2
+	local track = create("TextButton", {
+		Parent = parent, AutoButtonColor = false, Text = "", BackgroundColor3 = gray(24),
+		Position = at(PAD, y), Size = at(w, 42),
+	})
+	round(track, 15)
+	local rim = stroke(track, 0.93)
+	local fill = box(track, 0, 0, 30, 42, 15, 58)
+	ramp(fill, 255, 180)
+	write(track, title, 14, MEDIUM, TEXT, 15, 0, 200, 41)
+	local readout = write(track, "", 14, MEDIUM, SOFT, w - 95, 0, 80, 41, { TextXAlignment = Enum.TextXAlignment.Right })
+	local function show(value, response)
+		readout.Text = string.format("%d", value)
+		move(fill, "Size", at(30 + (w - 30) * math.clamp((value - low) / (high - low), 0, 1), 42), response, 0.9)
+	end
+	show(math.floor(readTweak(property, fallback) + 0.5), 0.5)
+	local function follow(position)
+		local alpha = math.clamp((position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+		local value = math.floor(low + (high - low) * alpha + 0.5)
+		setTweak(property, value)
+		show(value, 0.14)
+	end
+	track.InputBegan:Connect(function(input)
+		if not guard.live then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = { input = input, move = follow }
+			follow(input.Position)
+		end
+	end)
+	track.MouseEnter:Connect(function() fadeBase(rim, "Transparency", 0.8) end)
+	track.MouseLeave:Connect(function() fadeBase(rim, "Transparency", 0.93) end)
+	return function() show(math.floor(readTweak(property, fallback) + 0.5), 0.4) end
+end
+
+local function playerHeader(page, active)
+	local portrait = create("ImageLabel", {
+		Parent = page.root, BackgroundColor3 = gray(34), Position = at(PAD + 2, PAD), Size = at(44, 44), Image = avatar.Image,
+	})
+	round(portrait, 22)
+	write(page.root, LocalPlayer.DisplayName, 17, BOLD, TEXT, 74, 17, 180, 22)
+	write(page.root, "@" .. LocalPlayer.Name, 13, REGULAR, MUTED, 74, 38, 180, 18)
+	local bar = box(page.root, WIDTH - PAD - 152, PAD + 5, 152, 34, 17, 22)
+	for i, name in ipairs({ "You", "Server" }) do
+		local on = name == active
+		local side = hit(bar, 3 + (i - 1) * 73, 3, 73, 28, 14, 62, on and 0 or 1)
+		if on then ramp(side, 255, 170) end
+		write(side, name, 13, MEDIUM, on and TEXT or SOFT, 0, 0, 73, 27, { TextXAlignment = Enum.TextXAlignment.Center })
+		tap(side, function()
+			if not on then showPage(PAGES[name == "You" and "Player" or "Server"](), 0, 0) end
+		end, page)
+	end
+end
+
+PAGES.Player = function()
+	local page = newPage(270)
+	playerHeader(page, "You")
+	local refresh = {
+		slider(page.root, 74, "Walk speed", "WalkSpeed", 0, 200, 16, page),
+		slider(page.root, 122, "Jump power", "JumpPower", 0, 300, 50, page),
+		slider(page.root, 170, "Field of view", "FieldOfView", 40, 120, 70, page),
+	}
 	local half = (WIDTH - PAD * 2 - 8) / 2
-	local copy
-	copy = textButton(page.root, "Copy user ID", PAD, 152, half, false, function()
-		local done = type(setclipboard) == "function" and pcall(setclipboard, tostring(LocalPlayer.UserId))
-		copy.Text = done and "Copied" or "No clipboard here"
-		later(1.4, function() if copy.Parent then copy.Text = "Copy user ID" end end)
+	textButton(page.root, "Reset", PAD, 220, half, false, function()
+		resetTweaks()
+		for _, update in ipairs(refresh) do update() end
 	end, page)
-	textButton(page.root, "Rejoin server", PAD + half + 8, 152, half, false, function()
+	textButton(page.root, "Rejoin server", PAD + half + 8, 220, half, false, function()
 		closeCard()
 		say("Rejoining", 4, true)
 		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer) end)
 	end, page)
+	return page
+end
+
+PAGES.Server = function()
+	local page = newPage(270)
+	playerHeader(page, "Server")
+	local list = create("ScrollingFrame", {
+		Parent = page.root, BackgroundTransparency = 1, Position = at(0, 72), Size = at(WIDTH, 190),
+		CanvasSize = at(0, 0), ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+	})
+	local rows, shown = nil, ""
+
+	local function draw(others)
+		if rows then rows:Destroy() end
+		rows = create("Frame", { Parent = list, BackgroundTransparency = 1, Size = at(WIDTH, 1) })
+		if #others == 0 then
+			write(rows, "You're the only one here.", 14, REGULAR, SOFT, PAD, 74, WIDTH - PAD * 2, 20, {
+				TextXAlignment = Enum.TextXAlignment.Center,
+			})
+		end
+		for i, player in ipairs(others) do
+			local row = create("Frame", {
+				Parent = reveal(rows, math.min(i, 6) * 0.035, 8), BackgroundTransparency = 1,
+				Position = at(PAD, (i - 1) * 46), Size = at(WIDTH - PAD * 2, 46),
+			})
+			local face = create("ImageLabel", {
+				Parent = row, BackgroundColor3 = gray(34), Position = at(2, 6), Size = at(34, 34),
+				Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150",
+			})
+			round(face, 17)
+			write(row, player.DisplayName, 14, MEDIUM, TEXT, 46, 5, 190, 19)
+			write(row, "@" .. player.Name, 12, REGULAR, MUTED, 46, 23, 190, 16)
+			local view
+			view = textButton(row, watching == player and "Stop" or "Watch", WIDTH - PAD * 2 - 72 - 78, 6, 72, false, function()
+				watch(watching ~= player and player or nil)
+				shown = ""
+				page.tick()
+			end, page)
+			textButton(row, "Go to", WIDTH - PAD * 2 - 72, 6, 72, false, function()
+				local mine = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+				local theirs = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+				if mine and theirs then mine.CFrame = theirs.CFrame * CFrame.new(0, 0, 4) end
+			end, page)
+		end
+		list.CanvasSize = at(0, #others * 46 + 6)
+	end
+
+	page.tick = function()
+		local others, key = {}, watching and watching.Name or ""
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player ~= LocalPlayer then
+				table.insert(others, player)
+				key = key .. "/" .. player.Name
+			end
+		end
+		key = key .. #others
+		if key ~= shown then
+			shown = key
+			draw(others)
+		end
+	end
+	page.tick()
 	return page
 end
 
@@ -1722,7 +2036,8 @@ local function setCollapsed(on)
 	closeCard()
 	for _, tab in ipairs(tabs) do tab.layer:fade(on and 0 or 1, on and 0.16 or 0.4) end
 	avatarLayer:fade(on and 0 or 1, on and 0.16 or 0.4)
-	local w = on and 78 or WIDTH
+	pinsLayer:fade(on and 0 or 1, on and 0.16 or 0.4)
+	local w = on and 80 or WIDTH
 	moveDock((WIDTH - w) / 2, 0, w, 0.42, 0.88)
 end
 
@@ -1737,6 +2052,8 @@ unload = function()
 		running = false
 		for _, connection in ipairs(connections) do connection:Disconnect() end
 		if blur then blur:Destroy() end
+		resetTweaks()
+		if watching then watch(nil) end
 		gui:Destroy()
 	end
 	later(0.12, function()
@@ -1815,7 +2132,9 @@ task.spawn(function()
 		tab.layer:fade(1, 0.3)
 		paintTab(i)
 	end
-	task.wait(0.12)
+	task.wait(0.1)
+	pinsLayer:set(1)
+	drawPins()
 	avatarLayer:fade(1, 0.4)
 end)
 

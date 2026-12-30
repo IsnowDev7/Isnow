@@ -1,9 +1,33 @@
-# Isnow UI Library
+# Isnow
+
+## Isnow Hub
+
+A dock that lives at the bottom of the screen and opens into everything else. It needs an executor with
+`game:HttpGet`, `loadstring` and `getcustomasset`.
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/src/Hub.lua"))()
+```
+
+- **Scripts:** browse [ScriptBlox](https://scriptblox.com) by this game, popular or saved, or search as
+  you type. Each script shows its image and views, then likes, author and description before you run it.
+- **Pins:** tap the heart on a script and it sits in the dock, one tap away.
+- **Player:** walk speed, jump power and field of view sliders, and a player list with Watch and Go to.
+- **Home:** frame rate, ping, players and the scripts you ran last.
+- **Settings:** hide patched scripts, keyless only, background blur, shortcut, storage and unload.
+
+`RightShift` or a tap on the clock hides the dock. `getgenv().IsnowHub.Unload()` removes it and puts your
+speed, jump and camera back. Settings, icons and thumbnails are saved in the `IsnowHub` folder of your
+executor's workspace. Thumbnails that are not PNG or JPEG are converted through the public proxy
+[wsrv.nl](https://wsrv.nl). To load icons from somewhere else, pass
+`loadstring(source)({ AssetBase = "https://.../icons/" })`.
+
+## Window library
 
 A single-file Roblox UI library: black window with a soft glow, background blur, sidebar tabs with
 Solar icons, tags, close dialog, drag, resize and touch support.
 
-## Use
+### Use
 
 ```lua
 local Isnow = loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/src/Isnow.lua"))()
@@ -14,7 +38,7 @@ Tab:Toggle({ Title = "Enabled", Default = false, Flag = "Enabled", Callback = pr
 
 See `example.lua` for every element.
 
-## API
+### API
 
 | Call | Options |
 |---|---|
@@ -28,26 +52,6 @@ See `example.lua` for every element.
 | `Tab:Dropdown` | also `Values` |
 
 Values with a `Flag` are stored in `Isnow.Flags`. `RightShift` hides and shows the window.
-
-## Isnow Hub
-
-`src/Hub.lua` is a dock that finds and runs scripts from [ScriptBlox](https://scriptblox.com). It is
-separate from the window library above and needs an executor with `game:HttpGet`, `loadstring` and
-`getcustomasset`.
-
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/Isnow/main/src/Hub.lua"))()
-```
-
-- **Scripts:** shows scripts for the game you are in, or the most viewed universal ones. Search as you
-  type, then open a script to see its views, likes, author and description before you run it.
-- **Home, Player, Settings:** server info and recent scripts, account info, search filters and shortcut.
-- `RightShift` or a tap on the clock hides the dock. `getgenv().IsnowHub.Unload()` removes it.
-- Settings, icons and thumbnails are saved in the `IsnowHub` folder of your executor's workspace.
-- ScriptBlox thumbnails that are not PNG or JPEG are converted through the public proxy
-  [wsrv.nl](https://wsrv.nl).
-
-To load icons from somewhere else, pass a table: `loadstring(source)({ AssetBase = "https://.../icons/" })`.
 
 ## Icons
 
