@@ -2,10 +2,10 @@
 const $ = i => document.getElementById(i), R = Roblox, E = R.E;
 const el = (t, p = {}, ...k) => { const o = document.createElement(t); for (const a in p) a in o && a !== 'list' ? o[a] = p[a] : o.setAttribute(a, p[a]); o.append(...k.filter(x => x != null)); return o; };
 const svg = name => Icons.svg(Icons.info(Icons.id(name)) || Icons.info(Icons.id('square')));
-const KEY = 'xyro-builder';
+const KEY = 'isnow-builder';
 let sel = null, mode = 'edit', tab = 'Add', project = null, loaded = false, past = [], future = [], code = '', scale = 1, rot = false, full = false, zoom = 1, snapOn = true, downloads = null, loadText = '', logs = [];
 const say = (t, bad) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
-R.lenient = true; R.sources = LOCAL_SOURCES; R.dpr = 2;
+R.lenient = true; R.sources = LOCAL_SOURCES; R.fallback = FALLBACK_SOURCES; R.dpr = 2;
 R.onLog = (k, t) => { const l = logs[logs.length - 1]; if (l && l[1] === t) return; logs.push([k, t]); if (logs.length > 200) logs.shift(); if (k === 'error') say(t, true); const b = $('log'); if (b) { b.append(el('div', { className: k, textContent: t })); b.scrollTop = b.scrollHeight; } };
 const copyText = t => navigator.clipboard.writeText(t).then(() => true, () => { const a = el('textarea', { value: t }); document.body.append(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} a.remove(); return ok; });
 R.onClipboard = t => { R.onLog('ok', 'Copied: ' + t); copyText(t); };
@@ -39,7 +39,8 @@ function runSource(src) {
 }
 function take() {
   const list = snapAll().filter(g => g.p.Enabled !== false); if (!list.length) return say('This script made no UI to take', true);
-  for (const g of list) g.n = g.n || 'LoadedUI'; loaded = false; load(list); setMode('edit'); tab = 'Layers'; commit(); say('Now editable. Looks are copied; the old script functions are not.'); draw();
+  let lost = 0; const swap = o => { const i = o.p.Image; if (typeof i === 'string' && i.startsWith('file://')) { const n = i.split('/').pop().replace(/\.\w+$/, ''), id = Icons.id(n, 'solar') || Icons.id(n); if (id) o.p.Image = 'rbxassetid://' + id; else { o.p.Image = ''; lost++; } } (o.k || []).forEach(swap); }; list.forEach(swap);
+  for (const g of list) g.n = g.n || 'LoadedUI'; loaded = false; load(list); setMode('edit'); tab = 'Layers'; commit(); say('Now editable. Looks are copied; the old script functions are not.' + (lost ? ` ${lost} pictures need a new image.` : '')); draw();
 }
 let demo = null; function stopDemo() { if (!demo) return; clearTimeout(demo); demo = null; load(JSON.parse(last), true); }
 function tryAnim(a) { commit(); stopDemo(); const o = sel; if (!o) return; if (a.on === 'Close' || a.on === 'Open') o.p.Visible = true; R.exec(Codegen.demo(a), { TARGET: o }); if (a.on === 'Click') o.signal(/Button/.test(o.cls) ? 'Activated' : 'InputBegan').fire({ $type: 'Instance', $get: k => k === 'UserInputType' ? E('UserInputType', 'Touch') : undefined }); demo = setTimeout(() => { stopDemo(); }, (a.on === 'Loop' ? 3200 : (a.time + (a.wait || 0)) * 2300 + 700)); }
@@ -192,7 +193,7 @@ const PANEL = {
   Load: () => {
     const t = el('textarea', { className: 'src', value: loadText, spellcheck: false, placeholder: 'loadstring(game:HttpGet("https://..."))()\n\nor paste the full source code', 'aria-label': 'Script to load' }); t.oninput = () => loadText = t.value; const file = el('input', { type: 'file', accept: '.lua,.luau,.txt,.json', hidden: true });
     file.onchange = async () => { const f = file.files[0]; if (!f) return; const s = await f.text(); if (/\.json$/i.test(f.name)) { try { const j = JSON.parse(s); if (!Array.isArray(j) || !j.every(g => g.c === 'ScreenGui')) throw 0; if (mode !== 'edit') stop(); commit(); load(j); commit(); say('Project opened'); draw(); } catch { say('That is not a builder project', true); } } else { loadText = t.value = s; runSource(s); } file.value = ''; };
-    return [el('h2', { textContent: 'Load any UI script' }), note('Paste a loadstring, a link or source code. Only run scripts you trust.'), t, el('div', { className: 'chips' }, B('Run', () => runSource(loadText), 'main'), B('Open file', () => file.click()), B('My XYRO UI', () => { loadText = t.value = XYRO_EXAMPLE; runSource(XYRO_EXAMPLE); }), B('Current code', () => { loadText = t.value = code; })), file, h3('Messages'), el('div', { id: 'log' }, ...logs.map(([k, x]) => el('div', { className: k, textContent: x }))), h3('Project'), el('div', { className: 'chips' }, B('Save project', () => saveFile((roots()[0] ? roots()[0].name : 'MyUI') + '.json', mode === 'edit' ? last : project || last)))];
+    return [el('h2', { textContent: 'Load any UI script' }), note('Paste a loadstring, a link or source code. Only run scripts you trust.'), t, el('div', { className: 'chips' }, B('Run', () => runSource(loadText), 'main'), B('Open file', () => file.click()), B('My Isnow UI', () => { loadText = t.value = ISNOW_EXAMPLE; runSource(ISNOW_EXAMPLE); }), B('Current code', () => { loadText = t.value = code; })), file, h3('Messages'), el('div', { id: 'log' }, ...logs.map(([k, x]) => el('div', { className: k, textContent: x }))), h3('Project'), el('div', { className: 'chips' }, B('Save project', () => saveFile((roots()[0] ? roots()[0].name : 'MyUI') + '.json', mode === 'edit' ? last : project || last)))];
   },
 };
 function useIcon(i) { if (mode !== 'edit') stop(); stopDemo(); const src = 'rbxassetid://' + i.id; if (sel && 'Image' in (R.DEF[sel.cls] || {})) { setP(sel, 'Image', src); setP(sel, 'ScaleType', E('ScaleType', 'Fit')); commit(); status(); } else if (sel && sel.cls === 'ImageButton') setP(sel, 'Image', src); else { add({ c: 'ImageLabel', n: 'Icon', p: { Image: src, BackgroundTransparency: 1, BorderSizePixel: 0, Size: { u: [0, 28, 0, 28] }, ImageColor3: { c: 'f5f5f8' }, ScaleType: { e: 'ScaleType.Fit' } } }); } say(i.name + ' added'); }
@@ -214,8 +215,8 @@ addEventListener('resize', fit); new ResizeObserver(() => { if (!full) fit(); })
 // ---- start ----
 let t0 = 0; const frame = t => { const dt = Math.min((t - t0) / 1000 || .016, .1); t0 = t; R.step(dt); const s = R.state(); $('scene').style.filter = mode === 'play' && s.blur ? `blur(${s.blur / 3}px)` : ''; if (cur) placeBox(); if (R.paint) R.render($('ui').getContext('2d')); const b = $('sel').style; if (mode === 'edit' && isG(sel) && !demo) { const a = sel.abs; b.display = 'block'; b.left = a.x + 'px'; b.top = a.y + 'px'; b.width = a.w + 'px'; b.height = a.h + 'px'; } else b.display = 'none'; requestAnimationFrame(frame); };
 Icons.need('lucide', () => {
-  let saved = null; try { saved = JSON.parse(localStorage.getItem(KEY)); } catch {} try { if (saved && saved.length) load(saved); else throw 0; } catch { R.blank(); const map = {}, o = R.restore(Parts.TEMPLATES[0][2](), R.gui, map); remap(o, map); }
-  paintIcons(); setMode('edit'); commit(); changed(); fit(); draw(); say('Tap a part to edit it, drag to move it'); requestAnimationFrame(frame); R.resetFonts(); document.fonts.ready.then(() => R.resetFonts()); document.fonts.addEventListener('loadingdone', () => R.resetFonts());
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(KEY)); } catch {} try { if (saved && saved.length) load(saved); else throw 0; } catch { R.blank(); const map = {}, o = R.restore(Parts.TEMPLATES.find(t => t[0] === 'Empty')[2](), R.gui, map); remap(o, map); }
+  paintIcons(); setMode('edit'); commit(); changed(); fit(); draw(); say(everyone().length > 1 ? 'Tap a part to edit it, drag to move it' : 'Blank. Add your first part.'); requestAnimationFrame(frame); R.resetFonts(); document.fonts.ready.then(() => R.resetFonts()); document.fonts.addEventListener('loadingdone', () => R.resetFonts());
 });
 self.Builder = { get code() { return code; }, get sel() { return sel; }, pick, play, stop, runSource, take, byName: n => everyone().find(o => o.name === n), commit, draw };
 }

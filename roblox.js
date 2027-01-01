@@ -94,11 +94,11 @@ const Roblox = (() => {
     UIGridLayout: { CellSize: U2(0, 100, 0, 100), CellPadding: U2(0, 5, 0, 5), FillDirection: E('FillDirection', 'Horizontal'), FillDirectionMaxCells: 0, HorizontalAlignment: E('HorizontalAlignment', 'Left'), VerticalAlignment: E('VerticalAlignment', 'Top'), SortOrder: E('SortOrder', 'Name'), StartCorner: E('StartCorner', 'TopLeft') },
     UIAspectRatioConstraint: { AspectRatio: 1, AspectType: E('AspectType', 'FitWithinMaxSize'), DominantAxis: E('DominantAxis', 'Width') }, UISizeConstraint: { MinSize: new Vector2(), MaxSize: new Vector2(Infinity, Infinity) }, UITextSizeConstraint: { MinTextSize: 1, MaxTextSize: 100 }, UIFlexItem: { FlexMode: E('UIFlexMode', 'None'), GrowRatio: 0, ShrinkRatio: 0 },
     Camera: { CFrame: new CFrame(new Vector3(0, 5, 10), new Vector3(0, 0, -1)), FieldOfView: 70, ViewportSize: new Vector2(), Focus: undefined, CameraType: undefined }, BlurEffect: { Size: 24, Enabled: true }, WorldModel: {}, Model: { PrimaryPart: undefined }, Folder: {}, Part: { Size: new Vector3(4, 1, 2), Position: new Vector3(), Color: W, Transparency: 0, Anchored: false, CFrame: undefined }, Humanoid: { Health: 100, MaxHealth: 100, WalkSpeed: 16, JumpPower: 50 },
-    Player: { UserId: 1, DisplayName: '', AccountAge: 365, Character: undefined, Team: undefined, MembershipType: undefined }, Sound: { SoundId: '', Volume: .5 }, BindableEvent: {}, StringValue: { Value: '' }, NumberValue: { Value: 0 }, BoolValue: { Value: false },
+    Player: { UserId: 1, DisplayName: '', AccountAge: 365, Character: undefined, Team: undefined, MembershipType: undefined }, Sound: { SoundId: '', Volume: .5, Looped: false, PlaybackSpeed: 1, TimePosition: 0, Playing: false, RollOffMaxDistance: 10000, SoundGroup: undefined, PlayOnRemove: false }, Lighting: { Brightness: 2, ClockTime: 14, GlobalShadows: true, FogEnd: 100000, FogStart: 0, Ambient: new Color3(), OutdoorAmbient: new Color3(.5, .5, .5), ExposureCompensation: 0, EnvironmentDiffuseScale: 1, EnvironmentSpecularScale: 1 }, BindableEvent: {}, StringValue: { Value: '' }, NumberValue: { Value: 0 }, BoolValue: { Value: false },
   };
   const GUI = new Set(['Frame', 'CanvasGroup', 'TextLabel', 'TextButton', 'ImageLabel', 'ImageButton', 'TextBox', 'ScrollingFrame', 'ViewportFrame']);
   const isA = (c, k) => c === k || k === 'Instance' || (k === 'GuiObject' && GUI.has(c)) || (k === 'GuiButton' && /Button$/.test(c)) || (k === 'GuiLabel' && /Label$/.test(c)) || (k === 'LayerCollector' && c === 'ScreenGui') || (k === 'GuiBase2d' && (GUI.has(c) || c === 'ScreenGui')) || (k === 'BasePart' && c === 'Part') || (k === 'PVInstance' && (c === 'Part' || c === 'Model')) || (k === 'UIComponent' && /^UI/.test(c));
-  const EVENTS = new Set('Activated MouseButton1Click MouseButton1Down MouseButton1Up MouseButton2Click MouseEnter MouseLeave MouseMoved InputBegan InputEnded InputChanged Focused FocusLost ChildAdded ChildRemoved DescendantAdded DescendantRemoving AncestryChanged Changed Destroying PlayerAdded PlayerRemoving RenderStepped Heartbeat Stepped WindowFocusReleased WindowFocused CharacterAdded TouchTap TouchLongPress Idled Event JumpRequest'.split(' '));
+  const EVENTS = new Set('Activated MouseButton1Click MouseButton1Down MouseButton1Up MouseButton2Click MouseEnter MouseLeave MouseMoved InputBegan InputEnded InputChanged Focused FocusLost ChildAdded ChildRemoved DescendantAdded DescendantRemoving AncestryChanged Changed Destroying PlayerAdded PlayerRemoving RenderStepped Heartbeat Stepped WindowFocusReleased WindowFocused CharacterAdded TouchTap TouchLongPress Idled Event JumpRequest Ended Loaded Played Paused Resumed Stopped DidLoop OnTeleport ErrorMessageChanged'.split(' '));
   const WRITE_TYPES = { number: 1, string: 1, boolean: 1 };
   let order = 0; const warned = new Set();
 
@@ -116,6 +116,7 @@ const Roblox = (() => {
         case 'TextBounds': { const t = wrapText(this, 1e5); return new Vector2(t.w, t.h); } case 'TextFits': return true; case 'ContentText': return this.p.Text;
         case 'CanvasPosition': layout(); return this.p.CanvasPosition;
       }
+      if (this.cls === 'Sound') { if (k === 'IsPlaying') return this.p.Playing; if (k === 'IsPaused') return !this.p.Playing; if (k === 'IsLoaded') return !!audioOf(this).src && this.audio.readyState > 0; if (k === 'TimeLength') return audioOf(this).duration || 0; if (k === 'TimePosition') return audioOf(this).currentTime || 0; if (k === 'PlaybackLoudness') return this.p.Playing ? 120 + Math.random() * 120 : 0; }
       if (k in (DEF[this.cls] || {})) return this.p[k];
       if (k === 'AbsoluteContentSize') { layout(); const c = this.content || [0, 0]; return new Vector2(c[0], c[1]); }
       if (this.odd && k in this.odd) return this.odd[k];
@@ -139,10 +140,12 @@ const Roblox = (() => {
         if (want === 'EnumItem' && got === 'string') v = EnumG.$get(k).$get(v);
         else fail(`invalid argument #3 (${want} expected, got ${got}) while setting ${k}`);
       }
+      if (this.cls === 'Sound' && k === 'TimePosition') { try { audioOf(this).currentTime = v; } catch {} return; }
       const old = this.p[k];
       if (old === v || (old && v && old.$eq && v.$eq && old.$eq(v))) return;
       this.p[k] = v; dirty = true;
       if (k === 'Text' && this === R.focused) R.syncInput(v);
+      if (this.cls === 'Sound') { if (k === 'Playing') v ? playSound(this) : METHODS.Pause(this); else audioOf(this); }
       this.changed(k);
     }
     changed(k) { const s = this.sig['$' + k]; if (s) s.fire(); if (this.sig.Changed) this.sig.Changed.fire(k); }
@@ -156,16 +159,18 @@ const Roblox = (() => {
     if (v !== undefined && typeOf(v) !== 'Instance') fail(`invalid argument #3 (Instance expected, got ${typeOf(v)})`);
     const old = o.parent;
     if (old) { old.kids.splice(old.kids.indexOf(o), 1); if (old.sig.ChildRemoved) old.sig.ChildRemoved.fire(o); }
-    o.parent = v; if (v) { v.kids.push(o); if (v.sig.ChildAdded) v.sig.ChildAdded.fire(o); }
+    o.parent = v; if (v) { v.kids.push(o); if (v.sig.ChildAdded) v.sig.ChildAdded.fire(o); for (let q = v; q; q = q.parent) if (q.sig.DescendantAdded) for (const c of [o, ...all(o)]) q.sig.DescendantAdded.fire(c); }
     dirty = true; o.changed('Parent'); if (o.sig.AncestryChanged) o.sig.AncestryChanged.fire(o, v);
   }
   function destroy(o) {
     if (o.dead) return; if (o.sig.Destroying) o.sig.Destroying.fire();
     setParent(o, undefined); o.dead = true; for (const c of o.kids.slice()) destroy(c);
-    for (const k in o.sig) o.sig[k].l = []; if (R.focused === o) R.blur(false);
+    if (o.audio) { o.audio.pause(); sounds.delete(o.audio); } for (const k in o.sig) o.sig[k].l = []; if (R.focused === o) R.blur(false);
   }
   const clone = o => { const c = new Inst(o.cls, o.name); Object.assign(c.p, o.p); c.attr = { ...o.attr }; for (const k of o.kids) setParent(clone(k), c); return c; };
   const METHODS = {
+    Play: o => playSound(o, true), Resume: o => playSound(o, false), Pause: o => { audioOf(o).pause(); o.p.Playing = false; o.signal('Paused').fire(o.p.SoundId); return []; }, Stop: o => { const a = audioOf(o); a.pause(); try { a.currentTime = 0; } catch {} o.p.Playing = false; o.signal('Stopped').fire(o.p.SoundId); return []; },
+    GetNetworkPing: () => [.05], CaptureController: () => [], ClickButton2: () => [], Teleport: () => { fail('Teleport does not work in the preview'); }, TeleportToPlaceInstance: () => { fail('Teleport does not work in the preview'); }, GetState: o => [E('HumanoidStateType', 'Running')], LoadAnimation: o => [o],
     Destroy: o => { destroy(o); return []; }, Remove: o => { setParent(o, undefined); return []; }, ClearAllChildren: o => { o.kids.slice().forEach(destroy); return []; }, Clone: o => [clone(o)],
     IsA: (o, c) => [isA(o.cls, c)], GetChildren: o => [mk(o.kids.slice())], GetDescendants: o => [mk(all(o))], FindFirstChild: (o, n, deep) => [(truthy(deep) ? all(o) : o.kids).find(c => c.name === n)],
     FindFirstChildOfClass: (o, c) => [o.kids.find(k => k.cls === c)], FindFirstChildWhichIsA: (o, c) => [o.kids.find(k => isA(k.cls, c))], FindFirstAncestor: (o, n) => { let p = o.parent; while (p && p.name !== n) p = p.parent; return [p]; }, FindFirstAncestorOfClass: (o, n) => { let p = o.parent; while (p && p.cls !== n) p = p.parent; return [p]; },
@@ -178,7 +183,13 @@ const Roblox = (() => {
   };
   const mouse = { $type: 'Instance', $get: k => k === 'X' ? ptr.x : k === 'Y' ? ptr.y : fail(`${k} is not supported on Mouse in the preview`) };
   let deny, coreGui, game, services, workspace, cam, lighting, playerGui, local, RS, UIS;
-  const service = n => services[n] || (services[n] = (() => { const s = new Inst('Folder', n); s.cls = n; s.parent = game; return s; })());
+  const audioOf = o => {
+    if (!o.audio) { const a = o.audio = new Audio(); a.onended = () => { o.p.Playing = false; if (!o.p.Looped) o.signal('Ended').fire(o.p.SoundId); }; a.onloadedmetadata = () => o.signal('Loaded').fire(o.p.SoundId); sounds.add(a); }
+    if (o.audio.from !== o.p.SoundId) { o.audio.from = o.p.SoundId; const d = o.p.SoundId.startsWith('file://') && R.files.get(o.p.SoundId.slice(7)); if (d) o.audio.src = URL.createObjectURL(new Blob([Uint8Array.from(d, c => c.charCodeAt(0))], { type: 'audio/mpeg' })); else o.audio.removeAttribute('src'); }
+    o.audio.volume = Math.min(1, Math.max(0, o.p.Volume)); o.audio.loop = o.p.Looped; return o.audio;
+  };
+  const sounds = new Set(), playSound = (o, from) => { const a = audioOf(o); if (from) { try { a.currentTime = 0; } catch {} } o.p.Playing = true; if (a.src) a.play().catch(() => {}); o.signal(from ? 'Played' : 'Resumed').fire(o.p.SoundId); return []; };
+  const service = n => services[n] || (services[n] = (() => { const s = new Inst('Folder', n); s.cls = n; if (DEF[n]) s.p = Object.create(DEF[n]); s.parent = game; return s; })());
 
   // ---- text ----
   const mc = (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8) : document.createElement('canvas')).getContext('2d');
@@ -305,6 +316,11 @@ const Roblox = (() => {
     for (const q of list) { c.globalAlpha = ga * q.op; if (q.k === 2) { c.lineWidth = q.w; c.stroke(q.path || (q.path = new Path2D(q.d))); } else c.fill(q.path || (q.path = new Path2D(q.d)), q.k ? 'evenodd' : 'nonzero'); }
     c.restore();
   }
+  const pics = new Map();
+  const fileImage = path => {
+    if (pics.has(path)) return pics.get(path); const d = R.files.get(path); if (!d) return null; const im = new Image(); im.onload = () => { R.paint = true; };
+    im.src = 'data:image/' + (d[1] === 'P' ? 'png' : 'jpeg') + ';base64,' + btoa(d.replace(/[^\x00-\xff]/g, '?')); pics.set(path, im); return im;
+  };
   function drawImage(c, o, r) {
     const { x, y, w, h } = o.abs, p = o.p, src = p.Image, al = 1 - p.ImageTransparency;
     if (!src || al <= 0 || w < 1 || h < 1) return;
@@ -314,6 +330,11 @@ const Roblox = (() => {
       return drawIcon(c, iid, x, y, w, h, st, al);
     }
     if (src.includes('6014261993')) { const m = 24 * o.abs.s; c.save(); c.globalAlpha *= al; c.shadowColor = css(p.ImageColor3, .9); c.shadowBlur = m * R.dpr; c.shadowOffsetX = 20000; c.fillStyle = '#000'; rr(c, x + m - 20000 / R.dpr, y + m, w - 2 * m, h - 2 * m, 14); c.fill(); c.restore(); return; }
+    if (src.startsWith('file://')) {
+      const im = fileImage(src.slice(7)); if (!im || !im.width) return; const fit = p.ScaleType.Name, iw = im.width, ih = im.height, k = fit === 'Crop' ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih), stretch = fit !== 'Crop' && fit !== 'Fit', dw = stretch ? w : iw * k, dh = stretch ? h : ih * k, tint = css(p.ImageColor3);
+      let pic = im; if (tint !== 'rgba(255,255,255,1)') { const key = tint; pic = (im.tints || (im.tints = {}))[key]; if (!pic) { const t = document.createElement('canvas'); t.width = iw; t.height = ih; const q = t.getContext('2d'); q.drawImage(im, 0, 0); q.globalCompositeOperation = 'multiply'; q.fillStyle = tint; q.fillRect(0, 0, iw, ih); q.globalCompositeOperation = 'destination-in'; q.drawImage(im, 0, 0); if (Object.keys(im.tints).length > 40) im.tints = {}; pic = im.tints[key] = t; } }
+      c.save(); c.globalAlpha *= al; rr(c, x, y, w, h, r); c.clip(); c.drawImage(pic, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); c.restore(); return;
+    }
     c.save(); c.globalAlpha *= al; rr(c, x, y, w, h, r); c.clip();
     if (/AvatarHeadShot|AvatarBust|Avatar/.test(src)) { c.fillStyle = '#33343a'; c.fillRect(x, y, w, h); c.fillStyle = '#c9ccd4'; const s = Math.min(w, h); rr(c, x + w / 2 - s * .17, y + h * .22, s * .34, s * .34, s * .09); c.fill(); rr(c, x + w / 2 - s * .32, y + h * .64, s * .64, s * .5, s * .12); c.fill(); }
     else if (/GameThumbnail|GameIcon/.test(src)) { const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#6f7c90'); g.addColorStop(1, '#3b424f'); c.fillStyle = g; c.fillRect(x, y, w, h); c.fillStyle = '#2b3039'; c.beginPath(); c.moveTo(x, y + h); c.lineTo(x + w * .3, y + h * .45); c.lineTo(x + w * .5, y + h * .75); c.lineTo(x + w * .7, y + h * .55); c.lineTo(x + w, y + h); c.fill(); c.fillStyle = '#d9dde6'; c.beginPath(); c.arc(x + w * .76, y + h * .28, Math.min(w, h) * .09, 0, 7); c.fill(); }
@@ -465,11 +486,12 @@ const Roblox = (() => {
 
   // ---- world ----
   function build() {
-    gen++; timers = []; tweens.clear(); services = {}; game = new Inst('Folder', 'Game'); game.cls = 'DataModel'; R.focused = null; R.hideInput(); ptr.down = ptr.fling = null; ptr.over = new Set(); for (const k in held) delete held[k];
+    gen++; for (const a of sounds) { a.pause(); a.removeAttribute('src'); } sounds.clear(); timers = []; tweens.clear(); services = {}; game = new Inst('Folder', 'Game'); game.cls = 'DataModel'; R.focused = null; R.hideInput(); ptr.down = ptr.fling = null; ptr.over = new Set(); for (const k in held) delete held[k];
     DEF.DataModel = {}; DEF.Workspace = { CurrentCamera: undefined, Gravity: 196.2 }; game.extra = { GameId: 1, PlaceId: 1, JobId: '00000000-preview-0000', CreatorId: 1 };
     deny = (o, u) => {
       u = str(u); const s = Object.entries(R.sources).find(([k]) => u.includes(k)); if (s) return [s[1]];
-      let body = null; try { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status >= 200 && x.status < 300) body = x.responseText; } catch {}
+      let body = null; try { const x = new XMLHttpRequest(); x.open('GET', u, false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send(); if (x.status >= 200 && x.status < 300) { const raw = x.responseText.replace(/[\uf780-\uf7ff]/g, c => String.fromCharCode(c.charCodeAt(0) & 255)); body = /^(\x89PNG|\xff\xd8|GIF8|RIFF|ID3|OggS|\xff[\xe0-\xff])/.test(raw) ? raw : new TextDecoder().decode(Uint8Array.from(raw, c => c.charCodeAt(0))); } } catch {}
+      if (body === null) { const f = Object.entries(R.fallback || {}).find(([k]) => u.includes(k)); if (f) body = f[1]; }
       if (body === null) fail('This link could not be loaded here: ' + u); return [body];
     };
     game.extra.HttpGet = deny; game.extra.HttpGetAsync = deny; game.extra.IsLoaded = () => [true];
@@ -479,7 +501,7 @@ const Roblox = (() => {
     local = mkp('PreviewPlayer', 'Preview Player', 1, 365); mkp('SamplePlayerA', 'Sample A', 2, 90); mkp('SamplePlayerB', 'Sample B', 3, 1200);
     playerGui = new Inst('Folder', 'PlayerGui'); setParent(playerGui, local); const ch = new Inst('Model', local.name); setParent(new Inst('Humanoid'), ch); setParent(new Inst('Part', 'Head'), ch); setParent(new Inst('Part', 'HumanoidRootPart'), ch); setParent(ch, workspace); local.p.Character = ch;
     players.extra = { LocalPlayer: local, GetPlayers: () => [mk(players.kids.filter(k => k.cls === 'Player'))], MaxPlayers: 12, GetPlayerFromCharacter: (s, c) => [c === ch ? local : undefined] };
-    UIS.extra = { TouchEnabled: true, MouseEnabled: true, KeyboardEnabled: true, GetFocusedTextBox: () => [R.focused || undefined], GetMouseLocation: () => [new Vector2(ptr.x, ptr.y)], IsKeyDown: (s, k) => [!!held[k.Name]], GetPlatform: () => [E('Platform', 'Android')] };
+    UIS.extra = { OnScreenKeyboardVisible: false, OnScreenKeyboardPosition: new Vector2(), TouchEnabled: true, MouseEnabled: true, KeyboardEnabled: true, GetFocusedTextBox: () => [R.focused || undefined], GetMouseLocation: () => [new Vector2(ptr.x, ptr.y)], IsKeyDown: (s, k) => [!!held[k.Name]], GetPlatform: () => [E('Platform', 'Android')] };
     RS.extra = { IsStudio: () => [false], IsClient: () => [true], IsRunning: () => [true] };
     service('TweenService').extra = { Create: (s, o, i, g) => { need(o, 'Instance', 1, 'Create'); need(i, 'TweenInfo', 2, 'Create'); return [tween(o, i, g)]; }, GetValue: (s, t, a, b) => [ease(t, a.Name, b.Name)] };
     service('TextService').extra = { GetTextSize: (s, t, size, font, f) => { const o = { p: { Text: str(t), TextSize: size, Font: font, TextWrapped: true } }, r = wrapText(o, f.X || 1e5); return [new Vector2(Math.ceil(r.w), Math.ceil(r.h))]; } };
@@ -504,13 +526,13 @@ const Roblox = (() => {
     const seq = (C, K) => (a, b) => [new C(a instanceof Table ? [...a.a] : [new K(0, a), new K(1, b === undefined ? a : b)])]; g('ColorSequence', lib({ new: seq(CSeq, CSK) })); g('NumberSequence', lib({ new: seq(NSeq, NSK) }));
     g('CFrame', lib({ new: (a, b, c) => { const p = typeof a === 'number' ? new Vector3(a, b, c) : a || new Vector3(); return [new CFrame(p, b && b.$type === 'Vector3' ? new Vector3(b.X - p.X, b.Y - p.Y, b.Z - p.Z).Unit : new Vector3(0, 0, -1))]; } }));
     const wait = function* (t) { const r = yield { wait: t || 0 }; return r; };
-    g('wait', wait); g('delay', (t, f) => { after(t, () => spawn(f)); return []; }); g('shared', new Table()); g('protectgui', () => []); g('bit32', lib({ band: (a, b) => [(a & b) >>> 0], bor: (a, b) => [(a | b) >>> 0], bxor: (a, b) => [(a ^ b) >>> 0], bnot: a => [~a >>> 0], lshift: (a, n) => [(a << n) >>> 0], rshift: (a, n) => [a >>> n] })); g('utf8', lib({ char: (...c) => [String.fromCodePoint(...c)], len: t => [[...t].length] })); g('spawn', (f, ...a) => [spawn(f, ...a)]); g('tick', () => [Date.now() / 1000]); g('time', () => [now]);
+    g('wait', wait); g('delay', (t, f) => { after(t, () => spawn(f)); return []; }); g('shared', new Table()); g('queue_on_teleport', () => []); g('protectgui', () => []); g('bit32', lib({ band: (a, b) => [(a & b) >>> 0], bor: (a, b) => [(a | b) >>> 0], bxor: (a, b) => [(a ^ b) >>> 0], bnot: a => [~a >>> 0], lshift: (a, n) => [(a << n) >>> 0], rshift: (a, n) => [a >>> n], rrotate: (a, n) => [((a >>> n) | (a << (32 - n))) >>> 0], lrotate: (a, n) => [((a << n) | (a >>> (32 - n))) >>> 0] })); g('utf8', lib({ char: (...c) => [String.fromCodePoint(...c)], len: t => [[...t].length] })); g('spawn', (f, ...a) => [spawn(f, ...a)]); g('tick', () => [Date.now() / 1000]); g('time', () => [now]);
     g('task', lib({ wait, spawn: (f, ...a) => [spawn(f, ...a)], defer: (f, ...a) => { const th = f instanceof Thread ? f : new Thread(f); after(0, () => run(th, ...a)); return [th]; }, delay: (t, f, ...a) => { const th = f instanceof Thread ? f : new Thread(f); after(t, () => run(th, ...a)); return [th]; }, cancel: th => { th.status = 'dead'; return []; } }));
     g('coroutine', lib({ create: f => [new Thread(f)], resume: (t, ...a) => resume(t, ...a), yield: function* (...a) { return yield { co: a }; }, running: () => [S.thread, false], status: t => [t.status], isyieldable: () => [true], close: t => { t.status = 'dead'; return [true]; }, wrap: f => { const t = new Thread(f); return [(...a) => { const r = resume(t, ...a); if (!r[0]) throw new LuaError(r[1]); return r.slice(1); }]; } }));
     const genv = new Table(); g('getgenv', () => [genv]); g('gethui', () => [playerGui]); g('cloneref', o => [o]); g('identifyexecutor', () => ['Preview', '1.0']); g('setclipboard', t => { R.onClipboard(str(t)); return []; }); g('toclipboard', G.get('setclipboard'));
     const F = R.files; g('writefile', (p, d) => { F.set(p, str(d)); R.onFiles && R.onFiles(); return []; }); g('readfile', p => F.has(p) && F.get(p) !== null ? [F.get(p)] : fail('file does not exist: ' + p)); g('appendfile', (p, d) => { F.set(p, (F.get(p) || '') + d); return []; }); g('isfile', p => [F.has(p) && F.get(p) !== null]); g('isfolder', p => [F.get(p) === null || [...F.keys()].some(k => k.startsWith(p + '/'))]); g('makefolder', p => { F.set(p, null); return []; }); g('delfile', p => { F.delete(p); R.onFiles && R.onFiles(); return []; }); g('delfolder', p => { for (const k of [...F.keys()]) if (k === p || k.startsWith(p + '/')) F.delete(k); return []; }); g('listfiles', p => [mk([...F.keys()].filter(k => k.startsWith(p + '/') && !k.slice(p.length + 1).includes('/')))]);
     g('getcustomasset', p => ['file://' + p]); g('__icons', n => [mk([], Icons.pack(n))]); g('request', t => { const b = first(deny(null, t.get('Url'))); return [mk([], [['Body', b], ['StatusCode', 200], ['Success', true]])]; });
-    g('loadstring', (s, c) => { try { return [Lua.load(str(s), c || (str(s).length > 1e5 ? 'XyroUI' : 'Code'), G)]; } catch (e) { return [undefined, e.value || e.message]; } });
+    g('loadstring', (s, c) => { try { return [Lua.load(str(s), c || (str(s).length > 1e5 ? 'Library' : 'Code'), G)]; } catch (e) { return [undefined, e.value || e.message]; } });
     return G;
   }
   R.start = (src, chunk = 'Example') => { build(); S.chunk = chunk; const G = globals(); let f; try { f = Lua.load(src, chunk, G); } catch (e) { report(e); return false; } spawn(f); return true; };
