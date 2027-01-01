@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>XYRO UI Builder</title>
+<meta name="claude:search" content="Visual builder for Roblox UI. Add frames, text, images, buttons, toggles and sliders on a phone-sized canvas, search all Lucide and Solar icons, add tween animations, and copy or download the Lua code, which writes itself. Also loads any UI script or loadstring and turns it into editable parts. Also called a Roblox GUI maker or UI to Lua converter.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=Roboto+Mono:wght@500;700&family=Roboto:wght@400;700&family=Source+Sans+3:wght@400;600;700&family=Arimo:wght@400;700&family=Ubuntu:wght@400;700&family=Oswald:wght@400;700&family=Nunito:wght@400;700&family=Bangers&family=Fredoka:wght@600&family=Luckiest+Guy&family=Permanent+Marker&family=Michroma&family=Press+Start+2P&family=Orbitron:wght@500;700&family=Comic+Neue:wght@400;700&family=Creepster&family=Special+Elite&family=Indie+Flower&family=Kalam:wght@400;700&family=Jura:wght@500;700&family=Titillium+Web:wght@400;700&family=Merriweather:wght@400;700&family=Josefin+Sans:wght@400;700&family=Amatic+SC:wght@700&family=Patrick+Hand&family=Sarpanch:wght@500;700&family=Denk+One&family=EB+Garamond:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header><b>XYRO UI Builder</b><div class="sp"></div>
+<button id="undo" aria-label="Undo" data-i="undo-2"></button><button id="redo" aria-label="Redo" data-i="redo-2"></button>
+<button id="play" class="main"><i data-i="play"></i><span>Play</span></button></header>
+<main>
+<div id="left">
+<div id="wrap"><div id="stage"><canvas id="scene"></canvas><canvas id="ui"></canvas><div id="sel"><i data-h="r"></i><i data-h="b"></i><i data-h="c"></i></div><input id="box" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Text box in the UI"></div><button id="exit">Exit</button></div>
+<div class="bar" id="bar">
+<select id="size" aria-label="Screen size"><option value="844x390">Phone</option><option value="1024x768">Tablet</option><option value="1280x720">PC</option></select>
+<button id="zoom" aria-label="Zoom" data-i="zoom-in"></button><button id="full" aria-label="Full screen" data-i="maximize"></button><button id="snap" aria-label="Snap to grid" aria-pressed="true" data-i="magnet"></button><span class="sp"></span>
+<button id="up" aria-label="Select parent" data-i="corner-left-up"></button><button id="dup" aria-label="Duplicate" data-i="copy"></button><button id="del" aria-label="Delete" data-i="trash-2"></button></div>
+<div class="bar" id="takebar" hidden><span id="takemsg">Your script is running.</span><button class="main" id="take">Make it editable</button></div>
+<p id="status" role="status"></p>
+<section id="codebox"><div class="bar"><h2>Code</h2><span id="lines"></span><span class="sp"></span><button id="copy"><i data-i="copy"></i>Copy</button><button id="save"><i data-i="download"></i>File</button></div><pre id="code" tabindex="0"></pre></section>
+</div>
+<div id="right"><nav id="tabs" role="tablist"></nav><div id="panel"></div></div>
+</main>
+<script src="icons-index.js"></script><script src="icons.js"></script><script src="lua.js"></script><script src="roblox.js"></script><script src="codegen.js"></script><script src="parts.js"></script><script src="sources.js"></script><script src="app.js"></script>
+</body></html>
